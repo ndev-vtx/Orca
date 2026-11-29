@@ -16,6 +16,31 @@ const MOODS = [
   { label: "Party", query: "party anthems mix" },
 ];
 
+/*
+ * Daylist (v1.6.0): a time-of-day mood playlist that refreshes itself as
+ * the day turns — morning / afternoon / evening / late night.
+ */
+interface DaylistPeriod {
+  id: string;
+  label: string;
+  query: string;
+  /** [fromHour, toHour) — hours of the day this period covers. */
+  hours: [number, number];
+}
+
+const DAYLIST_PERIODS: DaylistPeriod[] = [
+  { id: "morning", label: "Morning", query: "morning acoustic freshness", hours: [5, 12] },
+  { id: "afternoon", label: "Afternoon", query: "afternoon drive hits", hours: [12, 17] },
+  { id: "evening", label: "Evening", query: "evening chill mix", hours: [17, 22] },
+  { id: "late", label: "Late night", query: "late night lofi", hours: [22, 29] },
+];
+
+function daylistPeriod(date = new Date()): DaylistPeriod {
+  // "late" wraps past midnight: 22-04 maps to 22-29.
+  const hour = date.getHours() < 5 ? date.getHours() + 24 : date.getHours();
+  return DAYLIST_PERIODS.find((p) => hour >= p.hours[0] && hour < p.hours[1]) ?? DAYLIST_PERIODS[1];
+}
+
 interface BillboardPref {
   enabled: boolean;
   chart: string;
@@ -56,6 +81,7 @@ export default function HomePage() {
   const [sections, setSections] = useState<HomeSection[]>([]);
   const [billboard, setBillboard] = useState<SongDto[]>([]);
   const [recent, setRecent] = useState<SongDto[]>([]);
+  const [daylist, setDaylist] = useState<SongDto[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
@@ -114,6 +140,34 @@ export default function HomePage() {
     return () => {
       live = false;
     };
+  }, []);
+
+  /*
+   * Daylist: fetch the current period's shelf and re-fetch automatically
+   * when the day turns (checked every minute; the fetch only re-fires when
+   * the period id actually changes).
+   */
+  const [period, setPeriod] = useState(daylistPeriod);
+  useEffect(() => {
+    let live = true;
+    api
+      .search({ query: period.query, limit: 12 })
+      .then((songs) => {
+        if (live) setDaylist(songs);
+      })
+      .catch(() => {
+        if (live) setDaylist([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [period]);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const next = daylistPeriod();
+      setPeriod((prev) => (prev.id === next.id ? prev : next));
+    }, 60_000);
+    return () => window.clearInterval(timer);
   }, []);
 
   const greeting = useMemo(() => {
@@ -200,6 +254,13 @@ export default function HomePage() {
         )}
         {recent.length > 0 && (
           <SectionRow title="Continue listening" tracks={recent} context="home:recent" />
+        )}
+        {daylist.length > 0 && (
+          <SectionRow
+            title={`Daylist · ${period.label}`}
+            tracks={daylist}
+            context={`home:daylist-${period.id}`}
+          />
         )}
         {billboard.length > 0 && (
           <SectionRow

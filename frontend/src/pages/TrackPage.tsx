@@ -17,6 +17,8 @@ import { getLyrics, putLyrics } from "../state/lyricsCache";
 import { useLibraryStore } from "../state/libraryStore";
 import { useUiStore } from "../state/uiStore";
 import { lookupSong, rememberSong } from "../state/trackCache";
+import { useOfflineStore } from "../state/offlineStore";
+import { DownloadIcon } from "../components/Icons";
 import { isArtistMissing, resolveArtist } from "../utils/artist";
 
 /*
@@ -457,6 +459,7 @@ export function TrackRow({
   const openMenu = useUiStore((s) => s.openMenu);
   const addToQueue = usePlayerStore((s) => s.addToQueue);
   const notify = usePlayerStore((s) => s.notify);
+  const downloaded = useOfflineStore((s) => s.downloaded.has(track.videoId));
   const active = currentId === track.videoId;
   // Clicking a track opens that track's page AND starts its playback.
   const open = () => {
@@ -522,6 +525,11 @@ export function TrackRow({
       {track.artworkUrl && <img src={track.artworkUrl} alt="" loading="lazy" />}
       <span className="tracktable__title">
         {track.title}
+        {downloaded && (
+          <span className="tracktable__dlbadge" title="Downloaded for offline">
+            <DownloadIcon size={11} />
+          </span>
+        )}
         <em>{track.artist}</em>
       </span>
       <span className="tracktable__dur">{track.duration}</span>

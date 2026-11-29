@@ -1624,3 +1624,241 @@
 .auth__google-native:hover {
   background: #f1f3f4;
 }
+
+/* ------------------------------------------------ v1.6.0: settings extras */
+
+.settings__subheading {
+  margin: 14px 0 4px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.settings__humlist {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: #b3b3b3;
+}
+
+.settings__humlist a {
+  color: var(--orca-accent, #4d6bfe);
+  text-decoration: none;
+}
+
+.settings__humlist a:hover {
+  color: var(--orca-accent-hover, #6e8bff);
+  text-decoration: underline;
+}
+
+/* Orca Connect */
+.connect__join {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.connect__or {
+  color: #b3b3b3;
+  font-size: 13px;
+}
+
+.connect__code {
+  width: 150px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #000000;
+  color: #ffffff;
+  letter-spacing: 2px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.connect__devicename {
+  width: 180px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #000000;
+  color: #ffffff;
+}
+
+.connect__room {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.connect__roomcode {
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(77, 107, 254, 0.16);
+  border: 1px solid rgba(77, 107, 254, 0.55);
+  color: var(--orca-accent, #4d6bfe);
+  font-weight: 800;
+  letter-spacing: 3px;
+  font-size: 16px;
+}
+
+.connect__roomlabel {
+  color: #b3b3b3;
+  font-size: 12px;
+}
+
+.connect__devices {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.connect__device {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #000000;
+  font-size: 13px;
+  color: #ffffff;
+}
+
+.connect__device-track {
+  color: #b3b3b3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 60%;
+}
+
+.connect__jam {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Ambient mixer */
+.ambient__grid {
+  display: grid;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.ambient__layer {
+  display: grid;
+  grid-template-columns: 1fr 180px 44px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #000000;
+}
+
+.ambient__layer-head {
+  display: grid;
+}
+
+.ambient__layer-name {
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ambient__layer-desc {
+  color: #b3b3b3;
+  font-size: 12px;
+}
+
+.ambient__layer-value {
+  color: var(--orca-accent, #4d6bfe);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: right;
+}
+
+/* Recap */
+.recap__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 16px;
+}
+
+.recap__rank {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(5, 7, 12, 0.85);
+  border: 1px solid rgba(77, 107, 254, 0.6);
+  color: var(--orca-accent, #4d6bfe);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.recap__artists {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.recap__artist {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: 108px;
+  padding: 12px 8px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.recap__artist:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.recap__artist-art {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.recap__artist-art--fallback {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, var(--orca-accent, #4d6bfe), #05070c);
+  color: #ffffff;
+  font-size: 28px;
+  font-weight: 800;
+}
+
+.recap__artist-name {
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recap__artist-plays {
+  color: #b3b3b3;
+  font-size: 11px;
+}
+
+.recap__hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--orca-accent, #4d6bfe);
+}

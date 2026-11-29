@@ -3,6 +3,25 @@
 All notable changes to **Orca** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project adheres to semantic versioning.
 
+## [1.6.0]
+
+### Added
+- **Phase 3 — Library organization:**
+  - **Playlist folders & pinning**: group playlists into folders in the sidebar and Library grid, and pin up to 4 playlists to the top of both (server-enforced cap with a clear 409 message). New `PATCH /api/library/playlists/{id}/settings`, folder-move modal, pin badges, and grouped sidebar rendering.
+  - **Offline cache (web)**: `orca-offline` IndexedDB store caching audio blobs, artwork and warmed lyrics with a 500 MB total / 80 MB per-track cap and oldest-first eviction. "Download for offline" in the track menu, download badges in track tables, an Offline Downloads manager in Settings, and cached tracks play through persistent blob-object URLs. Honest limits: browser sessions only — the Android APK keeps native ExoPlayer playback (blob URLs are not readable by the native sink).
+  - **Orca Recap / Top Tracks**: play counts are aggregated per account/guest scope; a new `/recap` page renders Top Tracks (ranked, with play counts), Top Artists, total plays, and one-tap "Play recap" via `GET /api/library/stats`.
+  - **Daylist**: a time-of-day mood shelf on Home (morning / afternoon / evening / late night) that refreshes automatically as the day changes.
+- **Phase 4 — Cross-device, social, ambience & native:**
+  - **Orca Connect**: cross-device playback/queue/volume sync via `POST/GET/DELETE /api/connect/{room}` polling rooms (2.5 s poll, seek-drift tolerance, last-updated master election). Implemented honestly as best-effort on Vercel (ephemeral instances, no persistent WebSockets) with in-memory per-instance rooms, documented in code and Settings.
+  - **Live Jam Room & Blend**: create/join 6-char rooms, live client list with device/track info, follow toggle, and "Make a blend" which pools both listeners' top tracks into a Jaccard taste-match percentage and can save the blend as a playlist.
+  - **Ambient Sound Mixer**: procedural rain, ocean waves, cafe, and fireplace layers (Web Audio synthesis — no sample downloads) with independent sliders mixed alongside music, persisted levels, and auto-suspend when idle.
+  - **Windows `.exe` native**: taskbar Thumbnail Toolbar (Prev / Play-Pause / Next with generated glyph assets), Floating Lyrics overlay (frameless always-on-top window with `#4D6BFE` glow text), global hotkeys (`Media*` plus `Control+Alt+L`), and playback-state wiring via a new `desktop/preload.js` bridge.
+  - **Android Car Mode**: `/car` route with oversized high-contrast controls, progress bar, and swipe-to-skip.
+  - **Hum / Sound Search hook**: mic button in Search opens an honest provider sheet (AudD, ACRCloud, AcoustID) — the search path is a clean stub returning `not_configured` until an API key is chosen; the future `POST /api/hum` design is documented in code.
+
+### Notes
+- Stream extraction, Google OAuth, and Phase 1/2 features are untouched. Excluded by request: Spotify/YouTube playlist import, Audio Visualizer / Dynamic Cover Canvas.
+
 ## [1.5.0]
 
 ### Added

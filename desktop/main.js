@@ -9,20 +9,35 @@
  *     audio keeps playing; quitting happens from the tray or Ctrl+Q/Cmd+Q.
  *   - Hardware media keys (play/pause, previous, next) relayed into the web
  *     app's existing `orcamedia` command channel.
+ *   - Windows taskbar Thumbnail Toolbar playback controls (v1.6.0).
+ *   - A floating lyrics overlay (frameless, always-on-top) fed live lyric
+ *     lines from the web app via the sandboxed preload bridge (v1.6.0).
+ *   - Global hotkeys (v1.6.0): media keys + Ctrl+Alt+Left/Right skip and
+ *     Ctrl+Alt+L toggles the lyrics overlay.
  *   - External links open in the real browser, never inside the app window.
  */
 
-const { app, BrowserWindow, shell, Tray, Menu, globalShortcut, nativeTheme, nativeImage } = require("electron");
+const { app, BrowserWindow, shell, Tray, Menu, globalShortcut, ipcMain, nativeTheme, nativeImage } = require("electron");
 const path = require("path");
 
 const APP_URL = "https://orca-d.vercel.app";
 const ICON_PATH = path.join(__dirname, "icon.png");
+const BTN = {
+  play: path.join(__dirname, "btn-play.png"),
+  pause: path.join(__dirname, "btn-pause.png"),
+  prev: path.join(__dirname, "btn-prev.png"),
+  next: path.join(__dirname, "btn-next.png"),
+};
 
 /** @type {BrowserWindow | null} */
 let win = null;
 /** @type {Tray | null} */
 let tray = null;
+/** @type {BrowserWindow | null} */
+let lyricsOverlay = null;
+let lastLyricsLine = "";
 let quitting = false;
+let playingState = false;
 
 /* Media-key actions are relayed into the web app through the same
  * `orcamedia` CustomEvent channel the Android APK uses. */
@@ -42,6 +57,106 @@ function togglePlayPause() {
 function sendTrayAction(action) {
   relayToApp(action);
 }
+
+/* --------------------------------------------------------------- thumbar */
+/*
+ * Windows taskbar Thumbnail Toolbar: Prev / Play-Pause / Next buttons on
+ * the taskbar preview. Windows-only API — guarded so other platforms skip
+ * it cleanly.
+ */
+function updateThumbar() {
+  if (!win || win.isDestroyed()) return;
+  if (process.platform !== "win32") return;
+  try {
+    win.setThumbarButtons([
+      {
+        tooltip: "Bài trước",
+        icon: nativeImage.createFromPath(BTN.prev),
+        click: () => sendTrayAction("prev"),
+      },
+      {
+        tooltip: playingState ? "Tạm dừng" : "Phát",
+        icon: nativeImage.createFromPath(playingState ? BTN.pause : BTN.play),
+        click: () => togglePlayPause(),
+      },
+      {
+        tooltip: "Bài tiếp theo",
+        icon: nativeImage.createFromPath(BTN.next),
+        click: () => sendTrayAction("next"),
+      },
+    ]);
+  } catch {
+    /* thumbar is a nicety, never fatal */
+  }
+}
+
+/* ------------------------------------------------------- floating lyrics */
+/*
+ * Desktop Floating Lyrics overlay: a small frameless always-on-top window
+ * showing the live lyric line. The web app pushes lines through the
+ * preload bridge (`window.orcaDesktop.setLyricsLine`).
+ */
+function createLyricsOverlay() {
+  lyricsOverlay = new BrowserWindow({
+    width: 460,
+    height: 96,
+    minWidth: 260,
+    minHeight: 64,
+    frame: false,
+    resizable: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    transparent: true,
+    hasShadow: false,
+    backgroundColor: "#00000000",
+    title: "Orca — Floating Lyrics",
+    webPreferences: {
+      contextIsolation: false,
+      nodeIntegration: true,
+      backgroundThrottling: false,
+    },
+  });
+  lyricsOverlay.setAlwaysOnTop(true, "screen-saver");
+  void lyricsOverlay.loadFile(path.join(__dirname, "lyrics.html"));
+  lyricsOverlay.on("closed", () => {
+    lyricsOverlay = null;
+  });
+  if (lastLyricsLine) {
+    lyricsOverlay.webContents.once("did-finish-load", () => {
+      if (lyricsOverlay && !lyricsOverlay.isDestroyed()) {
+        lyricsOverlay.webContents.send("orca:overlay-lyrics", lastLyricsLine);
+      }
+    });
+  }
+}
+
+function toggleLyricsOverlay() {
+  if (lyricsOverlay && !lyricsOverlay.isDestroyed()) {
+    lyricsOverlay.close();
+    lyricsOverlay = null;
+    return;
+  }
+  createLyricsOverlay();
+}
+
+ipcMain.on("orca:lyrics-line", (_event, text) => {
+  lastLyricsLine = typeof text === "string" ? text : "";
+  if (lyricsOverlay && !lyricsOverlay.isDestroyed()) {
+    lyricsOverlay.webContents.send("orca:overlay-lyrics", lastLyricsLine);
+  }
+});
+
+ipcMain.on("orca:toggle-lyrics-overlay", () => toggleLyricsOverlay());
+
+/* The web app reports playing state so the Windows thumbar play/pause icon
+ * reflects reality (icon asset only exists on Windows). */
+ipcMain.on("orca:playing-state", (_event, playing) => {
+  const next = playing === true;
+  if (next !== playingState) {
+    playingState = next;
+    updateThumbar();
+  }
+});
 
 function createTray() {
   try {
@@ -90,13 +205,17 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       backgroundThrottling: false,
+      preload: path.join(__dirname, "preload.js"),
     },
   });
 
   /* Keep the frame and title bar dark in line with Orca's identity. */
   nativeTheme.themeSource = "dark";
 
-  win.once("ready-to-show", () => win && win.show());
+  win.once("ready-to-show", () => {
+    if (win && !win.isDestroyed()) win.show();
+    updateThumbar();
+  });
 
   /* Keep the Orca title synced with the active track (web app sets
    * document.title per track — mirror it onto the window). */
@@ -155,6 +274,11 @@ if (!gotLock) {
       globalShortcut.register("MediaPlayPause", togglePlayPause);
       globalShortcut.register("MediaPreviousTrack", () => sendTrayAction("prev"));
       globalShortcut.register("MediaNextTrack", () => sendTrayAction("next"));
+      /* v1.6.0: extra global hotkeys + floating-lyrics toggle. */
+      globalShortcut.register("Control+Alt+MediaPlayPause", togglePlayPause);
+      globalShortcut.register("Control+Alt+MediaPreviousTrack", () => sendTrayAction("prev"));
+      globalShortcut.register("Control+Alt+MediaNextTrack", () => sendTrayAction("next"));
+      globalShortcut.register("Control+Alt+L", () => toggleLyricsOverlay());
     } catch {
       /* Media keys are best-effort. */
     }

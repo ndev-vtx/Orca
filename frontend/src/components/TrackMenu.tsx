@@ -7,6 +7,7 @@ import { useUiStore } from "../state/uiStore";
 import { resolveArtist } from "../utils/artist";
 import { shareSongCard } from "../utils/shareCard";
 import { formatTime } from "../state/player";
+import { useOfflineStore } from "../state/offlineStore";
 
 /**
  * Three-dot context menu for tracks — Spotify-style actions. Rendered in a
@@ -33,6 +34,10 @@ export default function TrackMenu() {
   const setPlaybackRate = usePlayerStore((s) => s.setPlaybackRate);
   const setSlowedReverb = usePlayerStore((s) => s.setSlowedReverb);
   const setSleepTimer = usePlayerStore((s) => s.setSleepTimer);
+  const downloaded = useOfflineStore((s) => s.downloaded);
+  const downloadBusy = useOfflineStore((s) => s.busy);
+  const downloadTrack = useOfflineStore((s) => s.download);
+  const removeDownload = useOfflineStore((s) => s.remove);
   const ref = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -55,6 +60,8 @@ export default function TrackMenu() {
   const { song, anchor } = menu;
   const { playlistId, albumId } = menu.options ?? {};
   const saved = savedIds.has(song.videoId);
+  const isDownloaded = downloaded.has(song.videoId);
+  const isDownloading = downloadBusy.has(song.videoId);
 
   const clampLeft = (value: number, size: number) =>
     Math.min(Math.max(8, value), window.innerWidth - size - 8);
@@ -114,6 +121,25 @@ export default function TrackMenu() {
       run: () => void toggleSaved(song).then(() => notify(saved ? "Removed from Liked Songs" : "Added to Liked Songs")),
     },
     { label: "Add to queue", run: () => addToQueue(song) },
+    /* v1.6.0: offline download (browser app) with a clear busy/ready state. */
+    isDownloading
+      ? { label: "Downloading…", hint: "hold on", run: () => undefined }
+      : isDownloaded
+        ? {
+            label: "Remove download",
+            run: () =>
+              void removeDownload(song.videoId).then(() => notify("Download removed")),
+          }
+        : {
+            label: "Download for offline",
+            hint: "plays without a connection",
+            run: () =>
+              void downloadTrack(song).then(
+                () => notify("Downloaded for offline"),
+                (err: unknown) =>
+                  notify(err instanceof Error ? err.message : "Download failed"),
+              ),
+          },
     {
       label: "Smart Shuffle",
       hint: "suggestions from this track",

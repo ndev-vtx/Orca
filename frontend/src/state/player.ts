@@ -16,8 +16,10 @@
  */
 import { create } from "zustand";
 import { api } from "../services/api";
+import { Capacitor } from "@capacitor/core";
 import { audioEngine, type EngineEvent } from "../services/audioEngine";
 import { resolveFromBrowser } from "../services/instances";
+import { acquireOfflineObjectUrl, hasAudio } from "../services/offlineCache";
 import { lookupSong, rememberSong } from "./trackCache";
 import { getLyrics, putLyrics } from "./lyricsCache";
 import { nativeMediaUpdate, nativeMediaStop } from "../services/nativeMedia";
@@ -554,6 +556,32 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
     /* Native APK: keep the foreground media service in sync (wake lock +
        lock-screen notification follow the track even before playback). */
     nativeMediaUpdate(song, false);
+
+    /*
+     * Offline downloads (v1.6.0): a cached track plays straight from its
+     * IndexedDB blob via the <audio> sink — zero network, works with the
+     * tab offline. Blob URLs cannot feed the native ExoPlayer sink, so this
+     * path is browser-only (downloads are refused on the APK). If the blob
+     * turns out to be unplayable the engine's error event falls through to
+     * the normal resolve chain below.
+     */
+    let nativePlatform = false;
+    try {
+      nativePlatform = Capacitor.isNativePlatform();
+    } catch {
+      nativePlatform = false;
+    }
+    if (!nativePlatform && hasAudio(song.videoId)) {
+      void acquireOfflineObjectUrl(song.videoId).then((url) => {
+        if (loadedId !== song.videoId || !url) return;
+        switching = true;
+        set({ loading: true, lastError: "" });
+        audioEngine.loadUrl(url, song.videoId, resumeAtMs);
+      });
+      if (get().lyricsOpen) void get().ensureLyrics();
+      return;
+    }
+
     audioEngine.loadTrack(song.videoId, song.videoId, resumeAtMs);
     if (get().lyricsOpen) void get().ensureLyrics();
   }

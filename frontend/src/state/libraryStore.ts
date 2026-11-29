@@ -33,6 +33,10 @@ interface LibraryState {
   reorderPlaylist: (id: number, order: string[]) => Promise<void>;
   /** Resolves with the number of tracks that actually landed (duplicates skipped). */
   addTracksToPlaylist: (id: number, songs: SongDto[]) => Promise<number>;
+  /** v1.6.0: move a playlist into a folder ("" removes it). */
+  setPlaylistFolder: (id: number, folder: string) => Promise<void>;
+  /** v1.6.0: pin/unpin (max 4, enforced server-side with a 409). */
+  setPlaylistPinned: (id: number, pinned: boolean) => Promise<void>;
 }
 
 function loadFilter(): LibraryFilter {
@@ -168,6 +172,33 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     await get().refreshPlaylists();
     set({ playlistVersion: get().playlistVersion + 1 });
     return res?.added ?? 0;
+  },
+
+  setPlaylistFolder: async (id, folder) => {
+    /* Optimistic: the picker snaps shut instantly, then the server confirms. */
+    const prev = get().playlists;
+    set({
+      playlists: prev.map((p) => (p.id === id ? { ...p, folder } : p)),
+    });
+    try {
+      await api.updatePlaylistSettings(id, { folder });
+    } catch (err) {
+      set({ playlists: prev });
+      throw err;
+    }
+  },
+
+  setPlaylistPinned: async (id, pinned) => {
+    const prev = get().playlists;
+    set({
+      playlists: prev.map((p) => (p.id === id ? { ...p, pinned } : p)),
+    });
+    try {
+      await api.updatePlaylistSettings(id, { pinned });
+    } catch (err) {
+      set({ playlists: prev });
+      throw err;
+    }
   },
 }));
 

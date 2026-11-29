@@ -8,7 +8,7 @@ import {
   useLibraryStore,
 } from "../state/libraryStore";
 import type { LibraryFilter } from "../types";
-import { HeartIcon, PlusIcon, SearchIcon, TrashIcon } from "./Icons";
+import { FolderIcon, HeartIcon, PinIcon, PlusIcon, SearchIcon, TrashIcon } from "./Icons";
 import { MusicTile } from "./Shared";
 import PlaylistModal from "./PlaylistModal";
 import { resolveArtist } from "../utils/artist";
@@ -32,6 +32,59 @@ function FilterPill({
   return (
     <button className={`pill${active ? " pill--active" : ""}`} onClick={onClick}>
       {label}
+    </button>
+  );
+}
+
+function PlaylistRow({
+  p,
+  collapsed,
+  onOpen,
+  onDelete,
+}: {
+  p: { id: number; name: string; trackCount: number; pinned?: boolean };
+  collapsed: boolean;
+  onOpen: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <button className="libpane__row" onClick={onOpen} title={p.name}>
+      <MusicTile seed={p.name} />
+      {!collapsed && (
+        <>
+          <span className="libpane__row-main">
+            <span className="libpane__row-title">
+              {p.name}
+              {p.pinned && (
+                <span className="libpane__pinbadge" title="Pinned">
+                  <PinIcon size={10} />
+                </span>
+              )}
+            </span>
+            <span className="libpane__row-sub">
+              Playlist · {p.trackCount} {p.trackCount === 1 ? "track" : "tracks"}
+            </span>
+          </span>
+          <span
+            role="button"
+            tabIndex={0}
+            className="libpane__row-action"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.stopPropagation();
+                onDelete();
+              }
+            }}
+            aria-label={`Delete playlist ${p.name}`}
+          >
+            <TrashIcon size={13} />
+          </span>
+        </>
+      )}
     </button>
   );
 }
@@ -100,45 +153,36 @@ export default function LibraryPane() {
 
         {store.backendOk && showPlaylists && playlists.length > 0 && (
           <div className="libpane__section">
-
-            {playlists.map((p) => (
-              <button
-                key={p.id}
-                className="libpane__row"
-                onClick={() => navigate(`/playlist/${p.id}`)}
-                title={p.name}
-              >
-                <MusicTile seed={p.name} />
-                {!store.sidebarCollapsed && (
-                  <>
-                    <span className="libpane__row-main">
-                      <span className="libpane__row-title">{p.name}</span>
-                      <span className="libpane__row-sub">
-                        Playlist · {p.trackCount} {p.trackCount === 1 ? "track" : "tracks"}
-                      </span>
-                    </span>
-                    <span
-                      role="button"
-                      tabIndex={0}
-                      className="libpane__row-action"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void deletePlaylist(p.id);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.stopPropagation();
-                          void deletePlaylist(p.id);
-                        }
-                      }}
-                      aria-label={`Delete playlist ${p.name}`}
-                    >
-                      <TrashIcon size={13} />
-                    </span>
-                  </>
-                )}
-              </button>
-            ))}
+            {/*
+             * v1.6.0: pinned playlists first (pin badge), then folder
+             * groups with small headers, then everything else.
+             */}
+            {playlists.map((p) => {
+              const prev = playlists[playlists.indexOf(p) - 1];
+              const showPinnedBreak = p.pinned && (!prev || !prev.pinned);
+              const showFolderHeader =
+                !p.pinned && p.folder && (playlists.indexOf(p) === 0 || prev?.folder !== p.folder || prev?.pinned);
+              return (
+                <div key={p.id}>
+                  {showPinnedBreak && (
+                    <p className="libpane__group">
+                      <PinIcon size={11} /> Pinned
+                    </p>
+                  )}
+                  {!p.pinned && showFolderHeader && (
+                    <p className="libpane__group">
+                      <FolderIcon size={11} /> {p.folder}
+                    </p>
+                  )}
+                  <PlaylistRow
+                    p={p}
+                    collapsed={store.sidebarCollapsed}
+                    onOpen={() => navigate(`/playlist/${p.id}`)}
+                    onDelete={() => void deletePlaylist(p.id)}
+                  />
+                </div>
+              );
+            })}
           </div>
         )}
 

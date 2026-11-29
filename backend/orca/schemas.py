@@ -7,7 +7,7 @@ the web and any future clients speak one contract.
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -80,6 +80,8 @@ class PlaylistSummary(BaseModel):
     source_url: str = Field(default="", alias="sourceUrl")
     created_at: str = Field(default="", alias="createdAt")
     track_count: int = Field(default=0, alias="trackCount")
+    folder: str = ""
+    pinned: bool = False
     model_config = {"populate_by_name": True}
 
 
@@ -96,6 +98,13 @@ class CreatePlaylistRequest(BaseModel):
 
 class RenamePlaylistRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+
+
+class PlaylistSettingsRequest(BaseModel):
+    """Folder assignment / pin toggles; None leaves a field unchanged."""
+
+    folder: Optional[str] = None
+    pinned: Optional[bool] = None
 
 
 class AddTracksRequest(BaseModel):
@@ -206,4 +215,58 @@ class GoogleAuthRequest(BaseModel):
 class AuthProvidersResponse(BaseModel):
     google: bool = False
     client_id: str = Field(default="", alias="clientId")
+    model_config = {"populate_by_name": True}
+
+
+# ------------------------------------------------------------------ v1.6.0:
+# Recap / Top Tracks, and the polling-based Orca Connect + Jam Room sync.
+
+
+class TopTrackDto(BaseModel):
+    video_id: str = Field(alias="videoId")
+    title: str
+    artist: str
+    duration: str = ""
+    artwork_url: str = Field(default="", alias="artworkUrl")
+    plays: int = 0
+    model_config = {"populate_by_name": True}
+
+
+class ArtistStatDto(BaseModel):
+    name: str
+    plays: int = 0
+    artwork_url: str = Field(default="", alias="artworkUrl")
+    model_config = {"populate_by_name": True}
+
+
+class StatsResponse(BaseModel):
+    top_tracks: List[TopTrackDto] = Field(default=[], alias="topTracks")
+    top_artists: List[ArtistStatDto] = Field(default=[], alias="topArtists")
+    total_plays: int = Field(default=0, alias="totalPlays")
+    model_config = {"populate_by_name": True}
+
+
+class ConnectStateRequest(BaseModel):
+    """
+    One client's room state. The payload is intentionally open (playback
+    position, queue, jam top-tracks, device name, ...) — the server is a
+    dumb rendezvous store, clients interpret each other's payloads.
+    """
+
+    client_id: str = Field(min_length=1, max_length=80, alias="clientId")
+    payload: Dict[str, Any]
+    model_config = {"populate_by_name": True}
+
+
+class ConnectClientDto(BaseModel):
+    client_id: str = Field(alias="clientId")
+    updated_at: float = Field(alias="updatedAt")
+    payload: Dict[str, Any]
+    model_config = {"populate_by_name": True}
+
+
+class ConnectRoomResponse(BaseModel):
+    room: str
+    server_time: float = Field(alias="serverTime")
+    clients: List[ConnectClientDto] = []
     model_config = {"populate_by_name": True}

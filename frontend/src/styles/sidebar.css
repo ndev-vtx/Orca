@@ -364,3 +364,24 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* v1.6.0: pinned / folder group headers in the sidebar library pane */
+.libpane__group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 4px;
+  padding-left: 4px;
+  color: var(--orca-accent, #4d6bfe);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.libpane__pinbadge {
+  display: inline-grid;
+  place-items: center;
+  margin-left: 6px;
+  color: var(--orca-accent, #4d6bfe);
+}

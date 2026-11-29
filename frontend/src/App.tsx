@@ -13,6 +13,8 @@ import PlaylistPage from "./pages/PlaylistPage";
 import AlbumPage from "./pages/AlbumPage";
 import ArtistPage from "./pages/ArtistPage";
 import QueuePage from "./pages/QueuePage";
+import RecapPage from "./pages/RecapPage";
+import CarPage from "./pages/CarPage";
 import SettingsPage from "./pages/SettingsPage";
 import NotFoundPage from "./pages/NotFoundPage";
 import TrackPage from "./pages/TrackPage";
@@ -25,6 +27,8 @@ import NativePermissionGate from "./components/NativePermissionGate";
 import { usePlayerStore } from "./state/player";
 import { useLibraryStore } from "./state/libraryStore";
 import { useAuthStore } from "./state/authStore";
+import { useOfflineStore } from "./state/offlineStore";
+import { startConnect, stopConnect, getRoom } from "./services/connect";
 import { useIsMobile } from "./utils/device";
 import { applySavedTheme } from "./utils/theme";
 import { useKeyboardShortcuts } from "./utils/shortcuts";
@@ -46,8 +50,15 @@ export default function App() {
   const bindEngine = usePlayerStore((s) => s.bindEngine);
   const bootstrapAuth = useAuthStore((s) => s.bootstrap);
   const signInWithToken = useAuthStore((s) => s.signInWithToken);
+  const initOffline = useOfflineStore((s) => s.init);
+  const playing = usePlayerStore((s) => s.playing);
   const isMobile = useIsMobile();
   useKeyboardShortcuts();
+
+  /* Windows .exe: keep the taskbar thumbar's play/pause icon in sync. */
+  useEffect(() => {
+    window.orcaDesktop?.setPlaybackState(playing);
+  }, [playing]);
 
   /*
    * Android APK: relay lock-screen / notification media commands (from the
@@ -68,11 +79,16 @@ export default function App() {
     void loadLibrary();
     bindEngine();
     void bootstrapAuth();
+    // v1.6.0: index the offline download cache so indicators are ready.
+    void initOffline();
+    // v1.6.0: resume Orca Connect polling if a room was joined earlier.
+    if (getRoom()) startConnect();
     // Start fetching the YouTube IFrame API right away so the first play
     // never waits on the script download; the player element itself is
     // still created inside the first user gesture (primeOnGesture).
     prewarmYouTubeApi();
-  }, [loadLibrary, bindEngine, bootstrapAuth]);
+    return () => stopConnect();
+  }, [loadLibrary, bindEngine, bootstrapAuth, initOffline]);
 
   /*
    * Android APK: Google sign-in happens in the system browser (Google blocks
@@ -124,6 +140,8 @@ export default function App() {
               <Route path="/artist/:browseId" element={<ArtistPage />} />
               <Route path="/track/:videoId" element={<TrackPage />} />
               <Route path="/queue" element={<QueuePage />} />
+              <Route path="/recap" element={<RecapPage />} />
+              <Route path="/car" element={<CarPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/auth/google" element={<AuthBridgePage />} />
               <Route path="*" element={<NotFoundPage />} />

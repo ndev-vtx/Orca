@@ -26,6 +26,9 @@ export interface PlaylistSummary {
   sourceUrl: string;
   createdAt: string;
   trackCount: number;
+  /** Folder name ("" = not in a folder) — v1.6.0. */
+  folder?: string;
+  pinned?: boolean;
 }
 
 export interface PlaylistDetail extends PlaylistSummary {
@@ -123,6 +126,36 @@ export interface AuthProviders {
 export interface TrackCredits {
   channel: string;
   source: string;
+}
+
+/* ------------------------------------------------- v1.6.0: recap + connect */
+
+export interface TopTrackDto extends SongDto {
+  plays: number;
+}
+
+export interface ArtistStatDto {
+  name: string;
+  plays: number;
+  artworkUrl: string;
+}
+
+export interface StatsResponse {
+  topTracks: TopTrackDto[];
+  topArtists: ArtistStatDto[];
+  totalPlays: number;
+}
+
+export interface ConnectClientDto {
+  clientId: string;
+  updatedAt: number;
+  payload: Record<string, unknown>;
+}
+
+export interface ConnectRoomResponse {
+  room: string;
+  serverTime: number;
+  clients: ConnectClientDto[];
 }
 
 export interface TrackDetail {

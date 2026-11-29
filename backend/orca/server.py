@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -49,6 +50,9 @@ from .schemas import (
     AuthProvidersResponse,
     AuthResponse,
     BroadcastResponse,
+    ConnectClientDto,
+    ConnectRoomResponse,
+    ConnectStateRequest,
     CreatePlaylistRequest,
     DoctorResponse,
     ExportRequest,
@@ -67,6 +71,7 @@ from .schemas import (
     LyricsResponse,
     NowPlayingRequest,
     PlaylistDetail,
+    PlaylistSettingsRequest,
     PlaylistSummary,
     PlaylistTrackDto,
     RenamePlaylistRequest,
@@ -75,6 +80,9 @@ from .schemas import (
     ResolveResponse,
     SignupRequest,
     SongDto,
+    StatsResponse,
+    TopTrackDto,
+    ArtistStatDto,
     UserDto,
 )
 from .storage import OrcaStorage
@@ -85,6 +93,34 @@ log = logging.getLogger("orca.server")
 
 DEFAULT_HOST = os.environ.get("ORCA_HOST", "127.0.0.1")
 DEFAULT_PORT = int(os.environ.get("ORCA_PORT", "8765"))
+
+# ---------------------------------------------------------------------------
+# Orca Connect / Jam Room rendezvous (v1.6.0).
+#
+# NOTE ON HOSTED DEPLOYMENTS: this is an in-memory, per-instance store by
+# design — Vercel's serverless functions are ephemeral and cannot hold
+# WebSockets or shared process state. Rooms therefore work perfectly when
+# Orca is self-hosted (all devices hit the same instance), and degrade to
+# best-effort sync on serverless (each function instance keeps its own
+# view). Clients poll; nothing here needs a persistent connection.
+# ---------------------------------------------------------------------------
+CONNECT_ROOMS: Dict[str, Dict[str, Dict[str, Any]]] = {}
+CONNECT_ROOM_TS: Dict[str, float] = {}
+CONNECT_CLIENT_TTL_S = 60 * 60 * 12  # idle clients fall out after 12h
+CONNECT_ROOM_TTL_S = 60 * 60 * 24 * 7  # unused rooms fall out after a week
+CONNECT_ROOM_RE = re.compile(r"^[A-Za-z0-9-]{3,32}$")
+
+
+def _prune_connect() -> None:
+    now = time.time()
+    for room, ts in list(CONNECT_ROOM_TS.items()):
+        if now - ts > CONNECT_ROOM_TTL_S:
+            CONNECT_ROOM_TS.pop(room, None)
+            CONNECT_ROOMS.pop(room, None)
+    for room, clients in CONNECT_ROOMS.items():
+        for client_id, entry in list(clients.items()):
+            if now - float(entry.get("updated_at", 0)) > CONNECT_CLIENT_TTL_S:
+                clients.pop(client_id, None)
 
 
 def _resolve_trail() -> List[str]:
@@ -808,6 +844,8 @@ def create_app() -> FastAPI:
                 sourceUrl=row.get("source_url", ""),
                 createdAt=str(row.get("created_at", "")),
                 trackCount=row.get("track_count", 0),
+                folder=row.get("folder") or "",
+                pinned=bool(row.get("pinned")),
             )
             for row in storage.get_playlists(scope=scope)
         ]
@@ -862,6 +900,8 @@ def create_app() -> FastAPI:
             sourceUrl=row.get("source_url", ""),
             createdAt=str(row.get("created_at", "")),
             trackCount=row.get("track_count", 0),
+            folder=row.get("folder") or "",
+            pinned=bool(row.get("pinned")),
             tracks=tracks,
         )
 
@@ -956,6 +996,114 @@ def create_app() -> FastAPI:
         manager.broadcast_threadsafe(
             {"type": "playlist_tracks_changed", "payload": {"id": playlist_id}}
         )
+        return BroadcastResponse(ok=True)
+
+    @app.patch(
+        "/api/library/playlists/{playlist_id}/settings", response_model=BroadcastResponse
+    )
+    def playlist_settings(
+        playlist_id: int,
+        body: PlaylistSettingsRequest,
+        storage: OrcaStorage = Depends(deps["storage"]),
+        scope: str = Depends(deps["scope"]),
+    ) -> BroadcastResponse:
+        """Folder assignment and pinning (v1.6.0) — both fields optional."""
+        if body.folder is not None:
+            if not storage.set_playlist_folder(playlist_id, body.folder, scope=scope):
+                raise HTTPException(status_code=404, detail="playlist not found")
+        if body.pinned is not None:
+            status = storage.set_playlist_pinned(playlist_id, body.pinned, scope=scope)
+            if status == "missing":
+                raise HTTPException(status_code=404, detail="playlist not found")
+            if status == "limit":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Up to 4 playlists can be pinned — unpin one first",
+                )
+        manager.broadcast_threadsafe(
+            {"type": "playlists_changed", "payload": {"settings": playlist_id}}
+        )
+        return BroadcastResponse(ok=True)
+
+    # --------------------------------------------------------------- stats
+    @app.get("/api/library/stats", response_model=StatsResponse)
+    def library_stats(
+        limit: int = 10,
+        storage: OrcaStorage = Depends(deps["storage"]),
+        scope: str = Depends(deps["scope"]),
+    ) -> StatsResponse:
+        """Recap / Top Tracks — play counts aggregated from history."""
+        limit = max(1, min(limit, 50))
+        stats = storage.get_stats(scope=scope, limit=limit)
+        return StatsResponse(
+            topTracks=[
+                TopTrackDto(
+                    videoId=r.get("video_id") or "",
+                    title=r.get("title") or "",
+                    artist=r.get("artist") or "",
+                    duration=r.get("duration") or "",
+                    artworkUrl=r.get("artwork_url") or "",
+                    plays=int(r.get("plays") or 0),
+                )
+                for r in stats["top_tracks"]
+                if r.get("video_id")
+            ],
+            topArtists=[
+                ArtistStatDto(
+                    name=r.get("artist") or "unknown artist",
+                    plays=int(r.get("plays") or 0),
+                    artworkUrl=r.get("artwork_url") or "",
+                )
+                for r in stats["top_artists"]
+                if r.get("artist")
+            ],
+            totalPlays=int(stats.get("total_plays") or 0),
+        )
+
+    # ------------------------------------------------------ connect / jam
+    @app.post("/api/connect/{room}", response_model=ConnectRoomResponse)
+    def connect_post(room: str, body: ConnectStateRequest) -> ConnectRoomResponse:
+        """Publish one client's state into a room and return the room view."""
+        if not CONNECT_ROOM_RE.match(room):
+            raise HTTPException(status_code=400, detail="invalid room code")
+        _prune_connect()
+        clients = CONNECT_ROOMS.setdefault(room, {})
+        clients[body.client_id] = {
+            "updated_at": time.time(),
+            "payload": body.payload,
+        }
+        CONNECT_ROOM_TS[room] = time.time()
+        return ConnectRoomResponse(
+            room=room,
+            serverTime=time.time(),
+            clients=[
+                ConnectClientDto(clientId=cid, updatedAt=e["updated_at"], payload=e["payload"])
+                for cid, e in clients.items()
+            ],
+        )
+
+    @app.get("/api/connect/{room}", response_model=ConnectRoomResponse)
+    def connect_get(room: str) -> ConnectRoomResponse:
+        """Poll the room — read-only view of every live client's state."""
+        if not CONNECT_ROOM_RE.match(room):
+            raise HTTPException(status_code=400, detail="invalid room code")
+        _prune_connect()
+        clients = CONNECT_ROOMS.get(room, {})
+        return ConnectRoomResponse(
+            room=room,
+            serverTime=time.time(),
+            clients=[
+                ConnectClientDto(clientId=cid, updatedAt=e["updated_at"], payload=e["payload"])
+                for cid, e in clients.items()
+            ],
+        )
+
+    @app.delete("/api/connect/{room}", response_model=BroadcastResponse)
+    def connect_leave(room: str, client_id: str = "") -> BroadcastResponse:
+        """Leave a room (client_id via query param)."""
+        clients = CONNECT_ROOMS.get(room)
+        if clients and client_id:
+            clients.pop(client_id, None)
         return BroadcastResponse(ok=True)
 
     # ------------------------------------------------------------- import / export

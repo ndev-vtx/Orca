@@ -5,6 +5,7 @@ import type { SearchFilter, SongDto } from "../types";
 import TopBar from "../components/TopBar";
 import MediaCard from "../components/MediaCard";
 import { SearchIcon } from "../components/Icons";
+import { HUM_PROVIDERS, humSearch } from "../services/humSearch";
 import { SEARCH_DEBOUNCE_MS } from "../state/players";
 import { useIsMobile } from "../utils/device";
 
@@ -32,6 +33,9 @@ export default function SearchPage() {
   const [results, setResults] = useState<SongDto[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [humOpen, setHumOpen] = useState(false);
+  const [humState, setHumState] = useState<"idle" | "recording" | "result">("idle");
+  const [humMessage, setHumMessage] = useState("");
   const isMobile = useIsMobile();
 
   const setFilter = (next: SearchFilter) => {
@@ -93,6 +97,18 @@ export default function SearchPage() {
             }}
             aria-label="Search"
           />
+          <button
+            className="searchbar__mic"
+            onClick={() => {
+              setHumOpen(true);
+              setHumState("idle");
+              setHumMessage("");
+            }}
+            aria-label="Hum to search"
+            title="Hum to search (coming soon)"
+          >
+            <span aria-hidden="true">🎤</span>
+          </button>
         </div>
         <div className="page__pills">
           {FILTERS.map((f) => (
@@ -119,6 +135,61 @@ export default function SearchPage() {
           <div className="page__empty">
             <h2>Dive in</h2>
             <p>Search YouTube Music, or paste a YouTube / Spotify playlist link — Orca pulls it all in.</p>
+          </div>
+        )}
+        {humOpen && (
+          <div className="modal" role="dialog" aria-modal="true" onMouseDown={(e) => { if (e.target === e.currentTarget) setHumOpen(false); }}>
+            <div className="modal__card modal__card--picker">
+              <h2 className="modal__title">Hum / Sound search</h2>
+              <p className="modal__sub">
+                {humState === "idle" &&
+                  "Hum a melody or play a snippet near your microphone. Recognition needs a provider API key — pick one below and Orca will wire it in."}
+                {humState === "recording" && "Listening… hum for a few seconds."}
+                {humState === "result" && humMessage}
+              </p>
+              {humState !== "recording" && (
+                <div className="folderlist">
+                  {HUM_PROVIDERS.map((p) => (
+                    <a key={p.id} className="folderlist__row" href={p.keyUrl} target="_blank" rel="noreferrer">
+                      <span className="folderlist__icon" aria-hidden="true">🎤</span>
+                      <span className="folderlist__name">
+                        {p.name}
+                        <em className="folderlist__desc">{p.description}</em>
+                      </span>
+                    </a>
+                  ))}
+                </div>
+              )}
+              <div className="picker__dup-actions">
+                {humState === "idle" && (
+                  <button
+                    className="btn btn--primary"
+                    onClick={() => {
+                      setHumState("recording");
+                      navigator.mediaDevices
+                        ?.getUserMedia({ audio: true })
+                        .then((stream) => {
+                          stream.getTracks().forEach((t) => t.stop());
+                          return humSearch.search(new Blob());
+                        })
+                        .then((res) => {
+                          setHumState("result");
+                          setHumMessage(res.message);
+                        })
+                        .catch(() => {
+                          setHumState("result");
+                          setHumMessage("Microphone unavailable or permission denied.");
+                        });
+                    }}
+                  >
+                    Try the mic
+                  </button>
+                )}
+                <button className="modal__close" onClick={() => setHumOpen(false)}>
+                  Close
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>

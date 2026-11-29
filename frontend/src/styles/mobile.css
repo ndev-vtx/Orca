@@ -480,3 +480,161 @@
     display: none;
   }
 }
+
+/* ------------------------------- v1.6.0: car mode (oversized, high contrast) */
+.car {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: max(16px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+  background: #000000;
+  color: #ffffff;
+}
+
+.car__head {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  left: 20px;
+  right: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.car__brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--orca-accent, #4d6bfe);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: 14px;
+}
+
+.car__exit {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+.car__art {
+  width: min(58vw, 300px);
+  aspect-ratio: 1;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #05070c;
+  border: 2px solid rgba(77, 107, 254, 0.5);
+}
+
+.car__art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.car__art-fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  font-size: 72px;
+  font-weight: 800;
+  color: var(--orca-accent, #4d6bfe);
+}
+
+.car__meta {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  text-align: center;
+  max-width: 90vw;
+}
+
+.car__title {
+  font-size: 26px;
+  font-weight: 800;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 88vw;
+}
+
+.car__artist {
+  font-size: 18px;
+  color: #b3b3b3;
+}
+
+.car__progress {
+  width: min(88vw, 520px);
+  display: grid;
+  gap: 6px;
+}
+
+.car__progress-track {
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.car__progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--orca-accent, #4d6bfe);
+}
+
+.car__times {
+  display: flex;
+  justify-content: space-between;
+  font-size: 15px;
+  color: #b3b3b3;
+  font-variant-numeric: tabular-nums;
+}
+
+.car__controls {
+  display: flex;
+  align-items: center;
+  gap: 34px;
+}
+
+.car__btn {
+  display: grid;
+  place-items: center;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+.car__btn--skip {
+  width: 92px;
+  height: 92px;
+}
+
+.car__btn--play {
+  width: 124px;
+  height: 124px;
+  background: var(--orca-accent, #4d6bfe);
+  border-color: var(--orca-accent, #4d6bfe);
+}
+
+.car__btn:active {
+  transform: scale(0.96);
+}
+
+.car__tip {
+  color: #b3b3b3;
+  font-size: 14px;
+  margin: 0;
+}

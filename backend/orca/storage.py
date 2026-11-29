@@ -182,6 +182,18 @@ class OrcaStorage:
                 if "owner" not in pl_cols:
                     conn.execute("ALTER TABLE playlists ADD COLUMN owner TEXT NOT NULL DEFAULT 'anon';")
 
+                # v1.6.0: playlist folders + pinning (up to 4 pinned per scope).
+                pl_cols = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(playlists);").fetchall()
+                }
+                if "folder" not in pl_cols:
+                    conn.execute("ALTER TABLE playlists ADD COLUMN folder TEXT NOT NULL DEFAULT '';")
+                if "pinned" not in pl_cols:
+                    conn.execute("ALTER TABLE playlists ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;")
+                if "pinned_at" not in pl_cols:
+                    conn.execute("ALTER TABLE playlists ADD COLUMN pinned_at REAL NOT NULL DEFAULT 0;")
+
                 hist_cols = {
                     row["name"]
                     for row in conn.execute("PRAGMA table_info(history);").fetchall()
@@ -440,17 +452,18 @@ class OrcaStorage:
             return cursor.rowcount > 0
 
     def get_playlists(self, scope: str = "anon") -> List[Dict[str, Any]]:
-        """Return the scope's playlists with track counts, ordered by most recent."""
+        """Return the scope's playlists with track counts, pinned first."""
         with self._connection() as conn:
             rows = conn.execute(
                 """
                 SELECT p.id, p.name, p.source_type, p.source_url, p.created_at,
+                       p.folder, p.pinned, p.pinned_at,
                        COUNT(t.rowid) as track_count
                 FROM playlists p
                 LEFT JOIN playlist_tracks t ON p.id = t.playlist_id
                 WHERE p.owner = ?
                 GROUP BY p.id
-                ORDER BY p.created_at DESC;
+                ORDER BY p.pinned DESC, p.pinned_at DESC, p.created_at DESC;
                 """,
                 (scope,),
             ).fetchall()
@@ -462,6 +475,7 @@ class OrcaStorage:
             row = conn.execute(
                 """
                 SELECT p.id, p.name, p.source_type, p.source_url, p.created_at,
+                       p.folder, p.pinned, p.pinned_at,
                        COUNT(t.rowid) as track_count
                 FROM playlists p
                 LEFT JOIN playlist_tracks t ON p.id = t.playlist_id
@@ -471,6 +485,96 @@ class OrcaStorage:
                 (playlist_id, scope),
             ).fetchone()
             return dict(row) if row else None
+
+    # ------------------------------------------------------ folders & pinning
+    MAX_PINNED_PLAYLISTS = 4
+
+    def set_playlist_folder(self, playlist_id: int, folder: str, scope: str = "anon") -> bool:
+        """Assign a scope-owned playlist to a folder ('' removes it from any folder)."""
+        with self._connection() as conn:
+            cursor = conn.execute(
+                "UPDATE playlists SET folder = ? WHERE id = ? AND owner = ?;",
+                ((folder or "").strip(), playlist_id, scope),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def set_playlist_pinned(self, playlist_id: int, pinned: bool, scope: str = "anon") -> str:
+        """
+        Pin / unpin a scope-owned playlist.
+
+        Returns "ok", "missing" when the playlist does not belong to the
+        scope, or "limit" when pinning would exceed MAX_PINNED_PLAYLISTS.
+        """
+        with self._connection() as conn:
+            owned = conn.execute(
+                "SELECT pinned FROM playlists WHERE id = ? AND owner = ?;",
+                (playlist_id, scope),
+            ).fetchone()
+            if owned is None:
+                return "missing"
+            if pinned and not owned["pinned"]:
+                pinned_row = conn.execute(
+                    "SELECT COUNT(*) AS c FROM playlists WHERE owner = ? AND pinned = 1;",
+                    (scope,),
+                ).fetchone()
+                if int(pinned_row["c"]) >= self.MAX_PINNED_PLAYLISTS:
+                    return "limit"
+            conn.execute(
+                "UPDATE playlists SET pinned = ?, pinned_at = ? WHERE id = ? AND owner = ?;",
+                (1 if pinned else 0, time.time() if pinned else 0, playlist_id, scope),
+            )
+            conn.commit()
+            return "ok"
+
+    # ------------------------------------------------------------------- stats
+    def get_top_tracks(self, scope: str = "anon", limit: int = 10) -> List[Dict[str, Any]]:
+        """Most-played tracks for a scope, derived from play history counts."""
+        with self._connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT video_id, title, artist, duration, artwork_url,
+                       COUNT(*) AS plays, MAX(played_at) AS last_played
+                FROM history
+                WHERE owner = ?
+                GROUP BY video_id
+                ORDER BY plays DESC, last_played DESC
+                LIMIT ?;
+                """,
+                (scope, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_top_artists(self, scope: str = "anon", limit: int = 10) -> List[Dict[str, Any]]:
+        """Most-played artists for a scope, with one representative artwork."""
+        with self._connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT artist, COUNT(*) AS plays,
+                       MIN(NULLIF(artwork_url, '')) AS artwork_url,
+                       MAX(played_at) AS last_played
+                FROM history
+                WHERE owner = ?
+                GROUP BY artist
+                ORDER BY plays DESC, last_played DESC
+                LIMIT ?;
+                """,
+                (scope, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_stats(self, scope: str = "anon", limit: int = 10) -> Dict[str, Any]:
+        """Recap bundle: top tracks + top artists + total play count."""
+        with self._connection() as conn:
+            total_row = conn.execute(
+                "SELECT COUNT(*) AS c FROM history WHERE owner = ?;",
+                (scope,),
+            ).fetchone()
+        return {
+            "top_tracks": self.get_top_tracks(scope=scope, limit=limit),
+            "top_artists": self.get_top_artists(scope=scope, limit=limit),
+            "total_plays": int(total_row["c"]) if total_row else 0,
+        }
 
     def get_playlist_tracks(self, playlist_id: int, scope: str = "anon") -> List[Song]:
         """Return all songs in a scope-owned playlist ordered by playlist position."""

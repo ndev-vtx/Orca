@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { Capacitor } from "@capacitor/core";
 import { api } from "../services/api";
 import TopBar from "../components/TopBar";
 import { initialsFor } from "../components/Sidebar";
+import ConnectSettings from "../components/ConnectSettings";
+import AmbientMixer from "../components/AmbientMixer";
 import { useLibraryStore } from "../state/libraryStore";
+import { useOfflineStore } from "../state/offlineStore";
 import { usePlayerStore } from "../state/player";
 import { useAuthStore } from "../state/authStore";
 import { loadPref, savePref } from "../utils/device";
@@ -13,6 +18,7 @@ import {
   DEFAULT_ACCENT_HOVER,
 } from "../utils/theme";
 import type { BillboardChart, BillboardPref, BillboardRegion } from "../types";
+import { HUM_PROVIDERS } from "../services/humSearch";
 
 const BILLBOARD_KEY = "orca.billboard";
 
@@ -85,11 +91,22 @@ function readBillboardPref(): BillboardPref {
 }
 
 /* Displayed even before /api/health answers, so the version is never blank. */
-const APP_VERSION = "1.2.6";
+const APP_VERSION = "1.6.0";
 
 export default function SettingsPage() {
   const [pref, setPref] = useState<BillboardPref>(readBillboardPref);
   const [version, setVersion] = useState("");
+  const navigate = useNavigate();
+  const offlineBytes = useOfflineStore((s) => s.bytes);
+  const offlineCount = useOfflineStore((s) => s.downloaded.size);
+  const clearOffline = useOfflineStore((s) => s.clear);
+  const isNative = (() => {
+    try {
+      return Capacitor.isNativePlatform();
+    } catch {
+      return false;
+    }
+  })();
   // Tracked in state so the active ring moves the instant a swatch is clicked
   // (applyPalette only touches CSS variables, which doesn't re-render).
   const [accent, setAccent] = useState(() => currentAccent());
@@ -261,6 +278,60 @@ export default function SettingsPage() {
               ))}
             </select>
           </label>
+        </section>
+
+        <ConnectSettings />
+
+        <AmbientMixer />
+
+        <section className="settings__section">
+          <h2 className="settings__heading">Offline downloads</h2>
+          <p className="settings__hint">
+            {isNative
+              ? "The Android app streams directly with its native player — downloads live in the browser app."
+              : offlineCount === 0
+                ? "Use a track’s ⋯ menu → “Download for offline” to cache it for offline playback."
+                : `${offlineCount} ${offlineCount === 1 ? "track" : "tracks"} downloaded for offline playback.`}
+            {offlineBytes > 0 && ` (${(offlineBytes / (1024 * 1024)).toFixed(1)} MB)`}
+          </p>
+          {offlineCount > 0 && (
+            <div className="settings__actions">
+              <button
+                className="settings__danger"
+                onClick={() =>
+                  void clearOffline().then(() => notify("Offline downloads cleared"))
+                }
+              >
+                Remove all downloads
+              </button>
+            </div>
+          )}
+        </section>
+
+        <section className="settings__section">
+          <h2 className="settings__heading">More</h2>
+          <div className="settings__actions">
+            <button className="settings__ghostbtn" onClick={() => navigate("/recap")}>
+              Orca Recap — top tracks &amp; artists
+            </button>
+            <button className="settings__ghostbtn" onClick={() => navigate("/car")}>
+              Car mode (oversized controls)
+            </button>
+          </div>
+          <p className="settings__hint">
+            <strong>Hum / Sound search</strong> is coming soon — pick a recognition provider to
+            plug in:
+          </p>
+          <ul className="settings__humlist">
+            {HUM_PROVIDERS.map((p) => (
+              <li key={p.id}>
+                <strong>{p.name}</strong> — {p.description}{" "}
+                <a href={p.keyUrl} target="_blank" rel="noreferrer">
+                  get a key
+                </a>
+              </li>
+            ))}
+          </ul>
         </section>
 
         <section className="settings__section">

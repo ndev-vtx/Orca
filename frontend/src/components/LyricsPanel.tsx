@@ -48,6 +48,13 @@ export default function LyricsPanel() {
     return idx;
   }, [lines, positionMs]);
 
+  /* Windows .exe floating lyrics overlay — push the live line to Electron. */
+  useEffect(() => {
+    const bridge = window.orcaDesktop;
+    if (!bridge) return;
+    bridge.setLyricsLine(activeIdx >= 0 ? (lines[activeIdx]?.text ?? "") : "");
+  }, [activeIdx, lines]);
+
   useEffect(() => {
     if (activeIdx < 0) return;
     /*

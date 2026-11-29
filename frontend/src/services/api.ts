@@ -2,6 +2,7 @@ import type {
   ArtistDetail,
   AuthProviders,
   AuthResponse,
+  ConnectRoomResponse,
   FavoritesResponse,
   HomeSection,
   ImportResult,
@@ -10,6 +11,7 @@ import type {
   PlaylistSummary,
   SearchFilter,
   SongDto,
+  StatsResponse,
   TrackDetail,
   UserDto,
 } from "../types";
@@ -209,6 +211,37 @@ export const api = {
 
   reorderPlaylistTracks: (id: number, order: string[]) =>
     put<{ ok: boolean }>(`/api/library/playlists/${id}/tracks/order`, { order }),
+
+  /* v1.6.0: folder assignment + pinning (server enforces the 4-pin cap). */
+  updatePlaylistSettings: (
+    id: number,
+    settings: { folder?: string; pinned?: boolean },
+  ) =>
+    patch<Record<string, never>>(`/api/library/playlists/${id}/settings`, settings),
+
+  /* v1.6.0: Recap / Top Tracks. */
+  stats: (limit = 10) =>
+    request<StatsResponse>(`/api/library/stats?limit=${limit}`),
+
+  /*
+   * v1.6.0: Orca Connect / Jam Room — polling-based room rendezvous.
+   * Honest limitation: on serverless hosts each function instance keeps its
+   * own in-memory rooms, so rooms sync reliably on self-hosted deployments
+   * and best-effort on serverless.
+   */
+  connectPublish: (room: string, clientId: string, payload: Record<string, unknown>) =>
+    post<ConnectRoomResponse>(`/api/connect/${encodeURIComponent(room)}`, {
+      clientId,
+      payload,
+    }),
+
+  connectPoll: (room: string) =>
+    request<ConnectRoomResponse>(`/api/connect/${encodeURIComponent(room)}`),
+
+  connectLeave: (room: string, clientId: string) =>
+    del<Record<string, never>>(
+      `/api/connect/${encodeURIComponent(room)}?client_id=${encodeURIComponent(clientId)}`,
+    ),
 
   importPlaylistUrl: (url: string) =>
     post<ImportResult>(

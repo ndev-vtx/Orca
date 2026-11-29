@@ -1,0 +1,51 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Orca — Floating Lyrics</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: rgba(5, 7, 12, 0.92);
+    border-radius: 10px;
+    overflow: hidden;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    user-select: none;
+    cursor: move;
+    -webkit-app-region: drag; /* drag the frameless overlay from its surface */
+  }
+  #line {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 0 18px;
+    color: #ffffff;
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.35;
+    text-shadow: 0 0 18px rgba(77, 107, 254, 0.45);
+  }
+  #line.empty { color: #6e8bff; font-size: 14px; font-weight: 500; }
+</style>
+</head>
+<body>
+  <div id="line" class="empty">Orca — floating lyrics</div>
+  <script>
+    const { ipcRenderer } = require("electron");
+    const el = document.getElementById("line");
+    ipcRenderer.on("orca:overlay-lyrics", (_event, text) => {
+      if (text) {
+        el.textContent = text;
+        el.classList.remove("empty");
+      } else {
+        el.textContent = "Orca — floating lyrics";
+        el.classList.add("empty");
+      }
+    });
+  </script>
+</body>
+</html>

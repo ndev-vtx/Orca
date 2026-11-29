@@ -544,3 +544,166 @@
     opacity: 1;
   }
 }
+
+/* ------------------------------------------- v1.6.0: folders & picker list */
+
+.folderlist {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.folderlist__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: #000000;
+  color: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.folderlist__row:hover {
+  background: #121212;
+  border-color: rgba(77, 107, 254, 0.55);
+}
+
+.folderlist__row--new {
+  color: var(--orca-accent, #4d6bfe);
+  border-style: dashed;
+}
+
+.folderlist__icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: #121212;
+  color: var(--orca-accent, #4d6bfe);
+  flex: none;
+}
+
+.folderlist__name {
+  display: grid;
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+}
+
+.folderlist__desc {
+  font-style: normal;
+  font-weight: 400;
+  font-size: 12px;
+  color: #b3b3b3;
+  margin-top: 2px;
+}
+
+.folderlist__current {
+  margin-left: auto;
+  color: var(--orca-accent, #4d6bfe);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.folderlist__create {
+  display: flex;
+  gap: 8px;
+}
+
+.folderlist__create input {
+  flex: 1;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #000000;
+  color: #ffffff;
+}
+
+/* Library page: pinned badge + card tools + folder groups */
+.card__pinbadge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(5, 7, 12, 0.85);
+  border: 1px solid rgba(77, 107, 254, 0.65);
+  color: var(--orca-accent, #4d6bfe);
+  pointer-events: none;
+}
+
+.card__tools {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.card--playlist:hover .card__tools,
+.card--playlist:focus-within .card__tools {
+  opacity: 1;
+}
+
+.card__tool {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 50%;
+  background: rgba(5, 7, 12, 0.9);
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.card__tool:hover {
+  border-color: var(--orca-accent, #4d6bfe);
+  color: var(--orca-accent, #4d6bfe);
+}
+
+.card--playlist {
+  position: relative;
+}
+
+.foldergroup {
+  margin-top: 18px;
+}
+
+.foldergroup__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  color: var(--orca-accent, #4d6bfe);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.foldergroup__count {
+  color: #b3b3b3;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* Downloaded-for-offline row badge */
+.tracktable__dlbadge {
+  display: inline-grid;
+  place-items: center;
+  margin-left: 6px;
+  color: var(--orca-accent, #4d6bfe);
+  vertical-align: middle;
+}
