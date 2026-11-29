@@ -29,7 +29,7 @@ import {
   SEEK_MS_BACKSTEP,
   SWITCH_TIMEOUT_MS,
 } from "../state/players";
-import { api } from "./api";
+import { api, isProductionBackend } from "./api";
 import { resolveFromBrowser } from "./instances";
 import {
   isNativeAudioAvailable,
@@ -200,6 +200,8 @@ export class AudioEngine {
   /* Fuse for the native-first attempt: if no direct stream starts playing
      within NATIVE_FUSE_MS, the IFrame sink takes over for this track. */
   private nativeFuse: number | null = null;
+  /* Delayed backend resolver timer for the native race (see loadTrack). */
+  private nativeBackendTimer: number | null = null;
 
   private yt: YtPlayer | null = null;
   private ytReady = false;
@@ -316,6 +318,10 @@ export class AudioEngine {
     if (this.nativeFuse !== null) {
       window.clearTimeout(this.nativeFuse);
       this.nativeFuse = null;
+    }
+    if (this.nativeBackendTimer !== null) {
+      window.clearTimeout(this.nativeBackendTimer);
+      this.nativeBackendTimer = null;
     }
   }
 
@@ -845,14 +851,15 @@ export class AudioEngine {
     /*
      * NATIVE SINK (Android APK): resolve a direct stream URL and play it in
      * the foreground service's ExoPlayer — the only path that survives
-     * screen lock with 100% reliability. Two resolvers are raced:
-     *   - the Orca backend (works on locally run instances),
+     * screen lock with 100% reliability. Resolution is mirrors-first:
      *   - public mirrors fetched from the device itself (resolveFromBrowser):
      *     on the APK the request leaves the phone's own residential IP, which
-     *     YouTube's datacenter bot-checks never flag, so a playable URL is
-     *     usually available even when the serverless backend cannot extract
-     *     one. First valid URL wins; a 7s fuse bounds the wait and falls
-     *     back to the IFrame sink so a slow resolve never delays playback.
+     *     YouTube's datacenter bot-checks never flag, and the URLs come back
+     *     through instance proxies playable from ANY client;
+     *   - the Orca backend as backup (immediate for locally run instances,
+     *     delayed 2.5s behind mirrors on production — see below).
+     * A fuse bounds the whole wait and falls back to the IFrame sink so a
+     * slow resolve never delays playback.
      */
     if (isNativeAudioAvailable()) {
       this.sink = "native";
@@ -861,6 +868,7 @@ export class AudioEngine {
       this.nativePlaying = false;
       if (this.yt && this.ytReady) this.yt.stopVideo();
       this.clearNativeFuse();
+      this.clearStallTimer();
       let settled = false;
       const fallToIframe = (): void => {
         if (settled) return;
@@ -890,8 +898,7 @@ export class AudioEngine {
         if (pendingResolvers === 0) fallToIframe();
       };
       /* Mirrors first: their URLs are validated from the device's own
-         connection and are never locked to the server's IP. The backend
-         resolver still races (best path on locally run instances). */
+         connection and are never locked to the server's IP. */
       void resolveFromBrowser(videoId)
         .then((remote) => {
           if (token !== this.loadToken || this.sink !== "native" || this.sourceId !== sourceId) return;
@@ -905,22 +912,70 @@ export class AudioEngine {
           if (this.sink !== "native" || token !== this.loadToken) return;
           resolverFailed();
         });
-      void api
-        .resolveStream(videoId)
-        .then((res) => {
-          if (token !== this.loadToken || this.sink !== "native" || this.sourceId !== sourceId) return;
-          if (res.error || !res.url) {
+      /* Backend as backup only when its URLs cannot be IP-locked against us
+         (locally run instances). The production serverless backend mints
+         URLs locked to ITS OWN IP — when that URL won the race, ExoPlayer on
+         the device got 403 and the app went silent — so on production the
+         backend resolver only fires if mirrors have not answered in 2.5s. */
+      const backendResolve = (): void => {
+        this.nativeBackendTimer = null;
+        if (token !== this.loadToken || this.sink !== "native" || this.sourceId !== sourceId) return;
+        void api
+          .resolveStream(videoId)
+          .then((res) => {
+            if (token !== this.loadToken || this.sink !== "native" || this.sourceId !== sourceId) return;
+            if (res.error || !res.url) {
+              resolverFailed();
+              return;
+            }
+            playNative(res.url);
+          })
+          .catch(() => {
+            if (this.sink !== "native" || token !== this.loadToken) return;
             resolverFailed();
-            return;
-          }
-          playNative(res.url);
-        })
-        .catch(() => {
-          if (this.sink !== "native" || token !== this.loadToken) return;
-          resolverFailed();
-        });
+          });
+      };
+      if (isProductionBackend()) {
+        this.nativeBackendTimer = window.setTimeout(backendResolve, 2500);
+      } else {
+        backendResolve();
+      }
       return;
     }
+    this.activateYtSink(token, sourceId, videoId, resumeAtMs);
+  }
+
+  /*
+   * Last-resort IFrame playback on the APK: after the native sink has failed
+   * through every stream source, hand the track to the WebView's YouTube
+   * IFrame player instead of failing the track. The IFrame sink works inside
+   * the APK WebView (it pauses when the screen locks, which the foreground
+   * service + resumeTimers keep-alive mitigates) — audible playback beats
+   * silence, and background continuity is best-effort on this path.
+   */
+  playViaIframe(videoId: string, sourceId: string, resumeAtMs: number): void {
+    this.el.pause();
+    this.el.removeAttribute("src");
+    this.el.load();
+    this.clearStallTimer();
+    /* Cancels the fuse AND any pending delayed backend resolver. */
+    this.clearNativeFuse();
+    this.generation += 1;
+    this.loadToken += 1;
+    const token = this.loadToken;
+    this.playingReported = false;
+    this.ytOpened = false;
+    this.lastPosMs = -1;
+    this.lastDurMs = -1;
+    this.sourceId = sourceId;
+    this.sourceUrl = null;
+    this.savedPositionMs = resumeAtMs;
+    this.pendingResumeMs = resumeAtMs > RESUME_POSITION_MS ? resumeAtMs : null;
+    this.pendingSeekMs = null;
+    this.nativePlaying = false;
+    this.nativePosMs = 0;
+    this.nativeDurMs = 0;
+    this.sink = "yt";
     this.activateYtSink(token, sourceId, videoId, resumeAtMs);
   }
 

@@ -18,11 +18,13 @@ import { create } from "zustand";
 import { api } from "../services/api";
 import { Capacitor } from "@capacitor/core";
 import { audioEngine, type EngineEvent } from "../services/audioEngine";
+import { isNativeAudioAvailable } from "../services/nativeAudio";
 import { resolveFromBrowser } from "../services/instances";
 import { acquireOfflineObjectUrl, hasAudio } from "../services/offlineCache";
+import { isProductionBackend } from "../services/api";
 import { lookupSong, rememberSong } from "./trackCache";
 import { getLyrics, putLyrics } from "./lyricsCache";
-import { nativeMediaUpdate, nativeMediaStop } from "../services/nativeMedia";
+import { nativeMediaUpdate, nativeMediaStop, onNativeMediaCommand } from "../services/nativeMedia";
 import {
   DEFAULT_VOLUME,
   MAX_AUTO_SKIP,
@@ -232,6 +234,9 @@ let historyReportedId: string | null = null;
 const proxyTried = new Set<string>();
 const browserTried = new Set<string>();
 const backendTried = new Set<string>();
+/* APK only: tracks already handed to the IFrame last-resort (native sink
+ * failed through every source) — guards the fallback against loops. */
+const iframeTried = new Set<string>();
 
 export const usePlayerStore = create<PlaybackState>((set, get) => {
   function announce(message: string): void {
@@ -328,17 +333,26 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
    * fetched from the browser itself.
    */
   async function openLegacy(song: SongDto, atMs: number): Promise<void> {
-    try {
-      const res = await api.resolveStream(song.videoId);
-      if (loadedId !== song.videoId) return;
-      if (res.url && !res.error) {
-        switching = true;
-        set({ loading: true, lastError: "" });
-        audioEngine.loadUrl(res.url, song.videoId, atMs);
-        return;
+    /*
+     * APK + production backend: its stream URLs are minted from the SERVER's
+     * IP and YouTube locks them there — feeding one to the device's native
+     * ExoPlayer just burns a retry with a guaranteed 403. Skip straight to
+     * the device-accessible fallbacks (proxy, mirrors, IFrame).
+     */
+    const skipLockedBackend = isNativeAudioAvailable() && isProductionBackend();
+    if (!skipLockedBackend) {
+      try {
+        const res = await api.resolveStream(song.videoId);
+        if (loadedId !== song.videoId) return;
+        if (res.url && !res.error) {
+          switching = true;
+          set({ loading: true, lastError: "" });
+          audioEngine.loadUrl(res.url, song.videoId, atMs);
+          return;
+        }
+      } catch {
+        // backend unreachable or refused — continue down the chain
       }
-    } catch {
-      // backend unreachable or refused — continue down the chain
     }
     const back = Math.max(0, atMs - 1500);
     if (tryProxyRetry(song, back)) return;
@@ -524,6 +538,16 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
         }
         if (tryProxyRetry(song, Math.max(0, event.atMs - 1500))) break;
         if (loadViaBrowser(song, Math.max(0, event.atMs - 1500))) break;
+        /* APK last resort: the native ExoPlayer sink failed through every
+           source — hand the track to the WebView's YouTube IFrame player
+           rather than going silent. The engine's native error path can never
+           reach here more than once per track (iframeTried guard). */
+        if (isNativeAudioAvailable() && !iframeTried.has(song.videoId)) {
+          iframeTried.add(song.videoId);
+          announce("switching to the in-app player for this track");
+          audioEngine.playViaIframe(song.videoId, song.videoId, Math.max(0, event.atMs - 1500));
+          break;
+        }
         failTrack(song, event.message, false);
         break;
       }
@@ -535,6 +559,7 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
     proxyTried.delete(song.videoId);
     browserTried.delete(song.videoId);
     backendTried.delete(song.videoId);
+    iframeTried.delete(song.videoId);
     loadedId = song.videoId;
     switching = true;
     historyReportedId = null;
@@ -667,6 +692,18 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
       audioEngine.setRate(st.playbackRate, st.slowedReverb);
       audioEngine.subscribe(onEngineEvent);
       wireMediaSession();
+      /*
+       * APK: the foreground MediaPlaybackService relays lock-screen /
+       * notification button presses as "orcamedia" window events — previously
+       * nothing consumed them, so Android media-notification controls were
+       * dead. The service handles play/pause itself for the native sink; the
+       * WebView-acknowledged commands (and next/prev) route through here.
+       */
+      onNativeMediaCommand((action) => {
+        if (action === "playpause") get().toggle();
+        else if (action === "next") get().next(true);
+        else get().previous();
+      });
       // Flush the queue snapshot when the tab is closed or hidden mid-play.
       // Named handlers (m3) so the registration is idempotent-and-auditable
       // rather than an anonymous listener nobody can ever remove.

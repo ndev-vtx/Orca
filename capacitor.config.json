@@ -4,7 +4,7 @@
   "webDir": "frontend/dist",
   "backgroundColor": "#05070C",
   "android": {
-    "allowMixedContent": false,
+    "allowMixedContent": true,
     "webContentsDebuggingEnabled": false,
     "backgroundColor": "#05070C"
   },

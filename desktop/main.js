@@ -20,6 +20,12 @@
 const { app, BrowserWindow, shell, Tray, Menu, globalShortcut, ipcMain, nativeTheme, nativeImage } = require("electron");
 const path = require("path");
 
+/* Audio must start without a fresh in-page user gesture (hardware media keys
+ * while the window is blurred, resume after relaunch, Document-PiP round
+ * trips). Chromium's default autoplay policy blocks those — relax it here.
+ * MUST run before app.whenReady(). */
+app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
+
 const APP_URL = "https://orca-d.vercel.app";
 const ICON_PATH = path.join(__dirname, "icon.png");
 const BTN = {

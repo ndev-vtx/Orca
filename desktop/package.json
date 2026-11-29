@@ -25,7 +25,13 @@
     },
     "files": [
       "main.js",
+      "preload.js",
+      "lyrics.html",
       "icon.png",
+      "btn-play.png",
+      "btn-pause.png",
+      "btn-prev.png",
+      "btn-next.png",
       "package.json"
     ],
     "win": {

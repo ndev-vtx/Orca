@@ -42,6 +42,17 @@ function resolveApiBase(): string {
 const BASE = resolveApiBase();
 
 /*
+ * True when API traffic targets the shared production deployment (the APK's
+ * default). Stream URLs minted by a remote serverless backend are locked to
+ * the SERVER's IP — YouTube rejects them from any other client (403) — so
+ * the APK's native-first resolver treats them as a last-resort backup behind
+ * device-resolved mirrors, never as the primary URL handed to ExoPlayer.
+ */
+export function isProductionBackend(): boolean {
+  return BASE === NATIVE_API_BASE;
+}
+
+/*
  * Per-browser guest id: every signed-out visitor gets a private library
  * scope server-side instead of sharing one 'anon' bucket. Random, persisted
  * in localStorage, sent on every request; ignored while signed in.

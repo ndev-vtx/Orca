@@ -44,10 +44,21 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.datasource.DefaultHttpDataSource;
 
 public class MediaPlaybackService extends Service {
 
     public static final String CHANNEL_ID = "orca_playback";
+
+    /**
+     * Chrome desktop UA for stream fetches: mirror/proxy instances (Piped,
+     * Invidious, Cobalt) and googlevideo both serve without fuss, and it
+     * matches the WebView's own hardened UA in MainActivity.
+     */
+    private static final String ORCA_HTTP_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            + "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
     public static final int NOTIFICATION_ID = 4264;
 
     public static final String ACTION_PLAYPAUSE = "com.orca.music.MEDIA_PLAYPAUSE";
@@ -215,7 +226,22 @@ public class MediaPlaybackService extends Service {
 
     private void ensurePlayer() {
         if (player != null) return;
-        player = new ExoPlayer.Builder(this)
+        /*
+         * Browser-grade HTTP stack for stream fetching. ExoPlayer's defaults
+         * break real-world mirror streams twice over:
+         *   - the default "ExoPlayerLib/..." User-Agent is rejected by some
+         *     Piped/Invidious proxy instances (403);
+         *   - cross-protocol redirects (https -> http and back, common on
+         *     proxy URLs) are NOT followed by default, so playback dies on
+         *     the first 301.
+         * A Chrome UA + explicit redirect allowance + short timeouts fix both.
+         */
+        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+            .setUserAgent(ORCA_HTTP_UA)
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(8000)
+            .setReadTimeoutMs(8000);
+        player = new ExoPlayer.Builder(this, new DefaultMediaSourceFactory(httpFactory))
             .setAudioAttributes(
                 new AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
