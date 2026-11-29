@@ -9,6 +9,9 @@
 # otherwise falls back to a debug-signed APK that is still fully installable.
 # The release body carries [skip ci] and the job skips such commits so the
 # release push can never re-trigger the workflow.
+# Note: the apk job caches Gradle deps via setup-java's `cache: gradle`.
+# Avoid pushing several non-md commits within a couple of minutes — parallel
+# uncached Gradle runs have tripped Maven Central 429 rate limits before.
 
 name: Auto Release
 
