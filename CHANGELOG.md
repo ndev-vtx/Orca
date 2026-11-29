@@ -3,6 +3,23 @@
 All notable changes to **Orca** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project adheres to semantic versioning.
 
+## [1.7.0]
+
+### Fixed
+- **Android APK background audio (full native path hardening):**
+  - Playback failures no longer strand the app in silence — after the native ExoPlayer sink fails through every source, the track falls back to the WebView's YouTube IFrame player (loop-guarded, once per track).
+  - Mirrors-first stream resolution: the production serverless backend's URLs are IP-locked to the server (ExoPlayer on the device got 403), so device-resolved Piped/Invidious mirrors now always go first and the backend is a delayed backup. Locally run backends keep the immediate race.
+  - ExoPlayer uses a browser-grade HTTP stack: Chrome User-Agent (some Piped/Invidious proxies reject the default ExoPlayer UA), cross-protocol redirects (mirror proxies 301 between http/https), 8s connect/read timeouts.
+  - Cleartext http mirror URLs are allowed (`usesCleartextTraffic` + WebView mixed-content).
+  - Android media-notification / lock-screen controls are wired (Prev / Play-Pause / Next were emitted but never consumed).
+  - Persisted Speed / Slowed + Reverb now survives native sink loads (ExoPlayer resets parameters per media item; the web-layer rate call used to arrive before the service started and was dropped).
+  - Diagnosable `OrcaAudio` logcat logging (native load + player errors) for device troubleshooting.
+- **Windows exe Google sign-in**: Electron's user agent is rejected by Google ("disallowed_useragent"), so sign-in now completes in the system browser and the session token returns through the `orca://` deep link (protocol registered by the exe; warm/cold start handled; token relayed into the app as an `orcaoauth` event). No Google Cloud Console changes required.
+- **Windows exe packaging**: `preload.js`, `lyrics.html` and the four taskbar-thumbnail toolbar glyphs are now packed into the built exe (previously missing — floating lyrics, the desktop bridge and thumbar icons were dead in packaged builds). Autoplay no longer needs a fresh in-page user gesture.
+
+### Added
+- The Auto Release workflow additionally triggers on `v*` tag pushes (it already builds on every push to main).
+
 ## [1.6.0]
 
 ### Added

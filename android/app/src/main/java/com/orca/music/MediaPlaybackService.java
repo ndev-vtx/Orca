@@ -37,6 +37,7 @@ import androidx.core.app.NotificationCompat;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
@@ -49,6 +50,7 @@ import androidx.media3.datasource.DefaultHttpDataSource;
 
 public class MediaPlaybackService extends Service {
 
+    public static final String TAG = "OrcaAudio";
     public static final String CHANNEL_ID = "orca_playback";
 
     /**
@@ -98,6 +100,12 @@ public class MediaPlaybackService extends Service {
     private ExoPlayer player;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean progressTicking = false;
+    /* Persisted playback rate (speed / slowed+reverb pitch). ExoPlayer resets
+       playback parameters on every new MediaItem, so nativeLoad re-applies
+       them — the web layer's nativeRate call often arrives while the service
+       is still starting and would otherwise be dropped. */
+    private float rateSpeed = 1.0f;
+    private float ratePitch = 1.0f;
 
     @Override
     public void onCreate() {
@@ -151,6 +159,7 @@ public class MediaPlaybackService extends Service {
 
         /* Native-sink control actions (ExoPlayer inside this service). */
         if (ACTION_NATIVE_LOAD.equals(action)) {
+            Log.d(TAG, "onStartCommand NATIVE_LOAD");
             String url = intent.getStringExtra("url");
             long resumeMs = intent.getLongExtra("resumeMs", 0L);
             if (intent.getStringExtra("title") != null) title = intent.getStringExtra("title");
@@ -268,6 +277,7 @@ public class MediaPlaybackService extends Service {
 
             @Override public void onPlayerError(PlaybackException error) {
                 String msg = error.getMessage() == null ? "native playback error" : error.getMessage();
+                Log.e(TAG, "onPlayerError: " + msg, error);
                 emitAudioMessage("error", msg);
                 setProgressTicking(false);
             }
@@ -278,10 +288,18 @@ public class MediaPlaybackService extends Service {
     public void nativeLoad(String url, long resumeMs) {
         if (url == null || url.isEmpty()) return;
         ensurePlayer();
+        Log.d(TAG, "nativeLoad resume=" + resumeMs + " url=" + url);
         player.setMediaItem(MediaItem.fromUri(Uri.parse(url)), Math.max(0L, resumeMs));
         player.prepare();
+        applyRate();
         player.setPlayWhenReady(true);
         playing = "true";
+    }
+
+    private void applyRate() {
+        if (player != null && (rateSpeed != 1.0f || ratePitch != 1.0f)) {
+            player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(rateSpeed, ratePitch));
+        }
     }
 
     public void nativePlay() {
@@ -302,12 +320,10 @@ public class MediaPlaybackService extends Service {
 
     /** Playback speed (and pitch, for slowed/sped-up character). */
     public void nativeSetRate(float speed, float pitch) {
-        if (player != null) {
-            float s = Math.max(0.5f, Math.min(2.5f, speed));
-            float p = Math.max(0.5f, Math.min(2.5f, pitch));
-            // ExoPlayer has no setPitch() — speed/pitch travel together in PlaybackParameters.
-            player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(s, p));
-        }
+        rateSpeed = Math.max(0.5f, Math.min(2.5f, speed));
+        ratePitch = Math.max(0.5f, Math.min(2.5f, pitch));
+        // ExoPlayer has no setPitch() — speed/pitch travel together in PlaybackParameters.
+        applyRate();
     }
 
     /** Full stop: drop the stream and let the process idle (wake lock released by onDestroy caller). */

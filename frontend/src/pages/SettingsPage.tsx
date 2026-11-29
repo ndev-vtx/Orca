@@ -91,7 +91,7 @@ function readBillboardPref(): BillboardPref {
 }
 
 /* Displayed even before /api/health answers, so the version is never blank. */
-const APP_VERSION = "1.6.0";
+const APP_VERSION = "1.7.0";
 
 export default function SettingsPage() {
   const [pref, setPref] = useState<BillboardPref>(readBillboardPref);

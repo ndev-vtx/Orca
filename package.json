@@ -1,7 +1,7 @@
 {
   "name": "orca",
   "private": true,
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Orca — a deep, floating ocean of music. Root package for the Capacitor Android build.",
   "scripts": {
     "build": "cd frontend && npm run build",
