@@ -23,6 +23,37 @@ export function isNativeApp(): boolean {
   }
 }
 
+/*
+ * True inside the Windows/macOS Electron wrapper. Google rejects OAuth from
+ * embedded environments by user agent ("disallowed_useragent" — Electron's
+ * UA contains "Electron/<version>"), so the desktop exe must run the SAME
+ * system-browser bridge flow as the APK and receive the session token back
+ * through the orca:// deep link (registered by desktop/main.js).
+ */
+export function isDesktopWrapper(): boolean {
+  try {
+    return /Electron\/\d/.test(navigator.userAgent);
+  } catch {
+    return false;
+  }
+}
+
+/*
+ * Open a URL outside the app:
+ *   - APK  → @capacitor/browser system-browser sheet;
+ *   - exe  → window.open, which desktop/main.js intercepts
+ *            (setWindowOpenHandler) and routes to shell.openExternal.
+ */
+export async function openExternalBrowser(path: string): Promise<void> {
+  const url = `${NATIVE_WEB_ORIGIN}${path}`;
+  if (isDesktopWrapper()) {
+    window.open(url, "_blank");
+    return;
+  }
+  const mod = await import("@capacitor/browser");
+  await mod.Browser.open({ url });
+}
+
 /** Open a URL of the deployed web app in the system browser. */
 export async function openSystemBrowser(path: string): Promise<void> {
   const url = `${NATIVE_WEB_ORIGIN}${path}`;

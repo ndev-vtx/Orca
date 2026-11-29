@@ -45,6 +45,53 @@ let lastLyricsLine = "";
 let quitting = false;
 let playingState = false;
 
+/* -------------------------------------------------- OAuth deep link ---- */
+/*
+ * Google blocks OAuth inside embedded browsers ("disallowed_useragent" —
+ * Electron's user agent is rejected), so Google sign-in completes in the
+ * SYSTEM browser: the exe opens the deployed Orca bridge page externally
+ * (web app's window.open → setWindowOpenHandler below), the user signs in
+ * there, and the bridge hands the session token back via the orca:// deep
+ * link. Registering the protocol lets Windows/macOS route that link back to
+ * this app; the token is relayed into the web app as an "orcaoauth" window
+ * event (App.tsx completes the session with it).
+ */
+if (process.defaultApp) {
+  if (process.argv.length >= 2) {
+    app.setAsDefaultProtocolClient("orca", process.execPath, [path.resolve(process.argv[1])]);
+  }
+} else {
+  app.setAsDefaultProtocolClient("orca");
+}
+
+function deliverOAuthUrl(url) {
+  try {
+    const parsed = new URL(url);
+    const isLegacy = parsed.protocol === "orca:" && parsed.host === "auth";
+    const isCanonical = parsed.protocol === "orca:" && parsed.host === "oauth-callback";
+    if (!isLegacy && !isCanonical) return false;
+    const token = parsed.searchParams.get("token");
+    if (!token) return false;
+    if (!win || win.isDestroyed()) return false;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    win.webContents
+      .executeJavaScript(
+        `window.dispatchEvent(new CustomEvent("orcaoauth", { detail: JSON.stringify({ token: ${JSON.stringify(token)} }) }));`,
+      )
+      .catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/* Cold start on Windows/Linux: the deep link arrives in argv. */
+function oauthTokenFromArgv(argv) {
+  return (argv || []).find((a) => typeof a === "string" && a.startsWith("orca://")) || null;
+}
+
 /* Media-key actions are relayed into the web app through the same
  * `orcamedia` CustomEvent channel the Android APK uses. */
 function relayToApp(action) {
@@ -268,7 +315,12 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on("second-instance", () => showWindow());
+  app.on("second-instance", (_event, argv) => {
+    showWindow();
+    /* Windows/Linux warm start: the OAuth deep link arrives via argv. */
+    const oauthUrl = oauthTokenFromArgv(argv);
+    if (oauthUrl) deliverOAuthUrl(oauthUrl);
+  });
 
   app.whenReady().then(() => {
     nativeTheme.themeSource = "dark";
@@ -287,6 +339,19 @@ if (!gotLock) {
       globalShortcut.register("Control+Alt+L", () => toggleLyricsOverlay());
     } catch {
       /* Media keys are best-effort. */
+    }
+
+    /* macOS: OAuth deep link (warm + cold). */
+    app.on("open-url", (event, url) => {
+      event.preventDefault();
+      showWindow();
+      deliverOAuthUrl(url);
+    });
+
+    /* Windows/Linux cold start: the deep link is in process.argv. */
+    const coldOauth = oauthTokenFromArgv(process.argv);
+    if (coldOauth) {
+      win.webContents.once("did-finish-load", () => deliverOAuthUrl(coldOauth));
     }
 
     app.on("activate", () => showWindow());

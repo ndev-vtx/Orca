@@ -34,6 +34,7 @@ import { applySavedTheme } from "./utils/theme";
 import { useKeyboardShortcuts } from "./utils/shortcuts";
 import { prewarmYouTubeApi } from "./services/audioEngine";
 import { onNativeMediaCommand } from "./services/nativeMedia";
+import { isDesktopWrapper } from "./services/nativeAuth";
 import "./styles/theme.css";
 import "./styles/layout.css";
 import "./styles/sidebar.css";
@@ -122,6 +123,28 @@ export default function App() {
     return () => {
       void handle?.remove();
     };
+  }, [signInWithToken]);
+
+  /*
+   * Windows exe (Electron): Google sign-in completes in the SYSTEM browser
+   * (Google rejects Electron's embedded UA) and desktop/main.js hands the
+   * session token back through the orca:// deep link, which it forwards here
+   * as an "orcaoauth" window event. Same completion path as the APK deep link.
+   */
+  useEffect(() => {
+    if (!isDesktopWrapper()) return;
+    const onToken = (event: Event): void => {
+      try {
+        const detail = (event as CustomEvent).detail;
+        const parsed =
+          typeof detail === "string" ? (JSON.parse(detail) as { token?: string }) : detail;
+        if (parsed?.token) void signInWithToken(parsed.token);
+      } catch {
+        /* malformed token relay */
+      }
+    };
+    window.addEventListener("orcaoauth", onToken);
+    return () => window.removeEventListener("orcaoauth", onToken);
   }, [signInWithToken]);
 
   return (

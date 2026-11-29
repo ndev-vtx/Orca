@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useAuthStore } from "../state/authStore";
 import { CloseIcon } from "./Icons";
-import { isNativeApp, openSystemBrowser } from "../services/nativeAuth";
+import { isDesktopWrapper, isNativeApp, openExternalBrowser } from "../services/nativeAuth";
 
 /** Google Identity Services script id + minimal surface we use. */
 const GSI_SRC = "https://accounts.google.com/gsi/client";
@@ -106,7 +106,10 @@ export default function AuthModal() {
   // Inside the Android APK the flow is delegated to the system browser
   // instead (Google blocks OAuth inside WebViews), so GSI never loads there.
   const googleEnabled = Boolean(providers?.google && providers.clientId);
-  const nativeGoogle = isNativeApp();
+  /* Google blocks OAuth inside embedded browsers (WebView/Electron —
+     "disallowed_useragent"): both the APK and the Windows exe run the
+     system-browser bridge flow instead of in-page GSI. */
+  const nativeGoogle = isNativeApp() || isDesktopWrapper();
   useEffect(() => {
     if (!modal || !googleEnabled || googleReady || nativeGoogle) return;
     let cancelled = false;
@@ -258,7 +261,7 @@ export default function AuthModal() {
               <>
                 <button
                   className="auth__google-native"
-                  onClick={() => void openSystemBrowser("/auth/google?native=1")}
+                  onClick={() => void openExternalBrowser("/auth/google?native=1")}
                 >
                   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
                     <path
