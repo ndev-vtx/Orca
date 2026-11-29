@@ -5,6 +5,8 @@ import { usePlayerStore } from "../state/player";
 import { useLibraryStore } from "../state/libraryStore";
 import { useUiStore } from "../state/uiStore";
 import { resolveArtist } from "../utils/artist";
+import { shareSongCard } from "../utils/shareCard";
+import { formatTime } from "../state/player";
 
 /**
  * Three-dot context menu for tracks — Spotify-style actions. Rendered in a
@@ -22,6 +24,9 @@ export default function TrackMenu() {
   const addToQueue = usePlayerStore((s) => s.addToQueue);
   const removeFromPlaylistApi = useLibraryStore((s) => s.removeFromPlaylist);
   const notify = usePlayerStore((s) => s.notify);
+  const currentId = usePlayerStore((s) => s.current?.videoId ?? null);
+  const positionMs = usePlayerStore((s) => s.positionMs);
+  const smartShuffle = usePlayerStore((s) => s.smartShuffle);
   const playbackRate = usePlayerStore((s) => s.playbackRate);
   const slowedReverb = usePlayerStore((s) => s.slowedReverb);
   const sleepTimer = usePlayerStore((s) => s.sleepTimer);
@@ -75,6 +80,30 @@ export default function TrackMenu() {
     }
   };
 
+  /* Timestamped link — the recipient's player opens this track at this spot. */
+  const shareTimestamped = async () => {
+    const seconds = Math.max(0, Math.floor(positionMs / 1000));
+    const url = `${window.location.origin}/track/${encodeURIComponent(song.videoId)}?t=${seconds}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      notify(`Link copied at ${formatTime(positionMs)}`);
+    } catch {
+      notify("Could not copy the link");
+    }
+  };
+
+  const shareCard = async () => {
+    const result = await shareSongCard(song);
+    if (result === "shared") {
+      notify("Song card shared");
+    } else if (result === "downloaded") {
+      notify("Song card saved as a PNG");
+    } else if (result === "failed") {
+      notify("Could not render the card — sharing the link instead");
+      void share();
+    }
+  };
+
   const goSearch = (q: string) => navigate(`/search?q=${encodeURIComponent(q)}`);
   const openTrack = () => navigate(`/track/${encodeURIComponent(song.videoId)}`);
 
@@ -85,6 +114,11 @@ export default function TrackMenu() {
       run: () => void toggleSaved(song).then(() => notify(saved ? "Removed from Liked Songs" : "Added to Liked Songs")),
     },
     { label: "Add to queue", run: () => addToQueue(song) },
+    {
+      label: "Smart Shuffle",
+      hint: "suggestions from this track",
+      run: () => void smartShuffle(),
+    },
     {
       label: "Go to song radio",
       run: () => {
@@ -102,7 +136,11 @@ export default function TrackMenu() {
       ? [{ label: "Go to album", run: act(() => navigate(`/album/${encodeURIComponent(albumId)}`)) }]
       : []),
     { label: "Open track page", run: act(openTrack) },
+    { label: "Share song card…", run: () => void shareCard() },
     { label: "Share", run: () => void share() },
+    ...(currentId === song.videoId
+      ? [{ label: `Copy link at ${formatTime(positionMs)}`, run: () => void shareTimestamped() }]
+      : []),
   ];
 
   if (playlistId !== undefined) {

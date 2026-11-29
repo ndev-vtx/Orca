@@ -14,6 +14,7 @@ import {
   RepeatIcon,
   RepeatOneIcon,
   ShuffleIcon,
+  SparklesIcon,
   VolumeIcon,
 } from "./Icons";
 import { MusicTile } from "./Shared";
@@ -61,6 +62,12 @@ export default function NowPlayingBar() {
   const setVolume = usePlayerStore((s) => s.setVolume);
   const setMuted = usePlayerStore((s) => s.setMuted);
   const setShuffle = usePlayerStore((s) => s.setShuffle);
+  const smartShuffle = usePlayerStore((s) => s.smartShuffle);
+  const smartWaiting = usePlayerStore(
+    (s) =>
+      s.smartUpcoming.length > 0 &&
+      s.queue.slice(s.cursor + 1).some((t) => s.smartUpcoming.includes(t.videoId)),
+  );
   const cycleRepeat = usePlayerStore((s) => s.cycleRepeat);
   const lyricsOpen = usePlayerStore((s) => s.lyricsOpen);
   const toggleLyrics = usePlayerStore((s) => s.toggleLyrics);
@@ -154,6 +161,36 @@ export default function NowPlayingBar() {
     setMuted(!muted);
   };
 
+  /*
+   * Mobile swipe gestures on the compact mini-player: horizontal swipes skip
+   * tracks (left = next, right = previous). Vertical movement and touches
+   * that begin on interactive children (seek strip, buttons) are ignored so
+   * scrubbing and the transport controls keep working untouched.
+   */
+  const swipeStart = useRef<{ x: number; y: number; interactive: boolean } | null>(null);
+  const onBarTouchStart = (e: React.TouchEvent) => {
+    const touch = e.touches[0];
+    if (!touch) return;
+    const target = e.target as HTMLElement;
+    swipeStart.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      interactive: Boolean(target.closest("button, .bar__track, input, a")),
+    };
+  };
+  const onBarTouchEnd = (e: React.TouchEvent) => {
+    const start = swipeStart.current;
+    swipeStart.current = null;
+    if (!start || start.interactive) return;
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) < 72 || Math.abs(dx) < Math.abs(dy) * 2) return;
+    if (dx < 0) next(true);
+    else previous();
+  };
+
   const togglePip = async () => {
     if (fallbackOpen) {
       setFallbackOpen(false);
@@ -201,7 +238,12 @@ export default function NowPlayingBar() {
   }, [pipOpen, isMobile]);
 
   return (
-    <footer className="bar" aria-label="Now playing">
+    <footer
+      className="bar"
+      aria-label="Now playing"
+      onTouchStart={isMobile ? onBarTouchStart : undefined}
+      onTouchEnd={isMobile ? onBarTouchEnd : undefined}
+    >
       {notice && (
         <div className="bar__notice" role="status">
           <span>{loading && playing === false ? `loading — ${notice}` : notice}</span>
@@ -262,6 +304,15 @@ export default function NowPlayingBar() {
             onClick={() => setShuffle(!shuffle)}
           >
             <ShuffleIcon size={16} />
+          </button>
+          <button
+            className={`bar__ctrl bar__ctrl--smart bar__ctrl--extra${smartWaiting ? " bar__ctrl--smart-on" : ""}`}
+            aria-label="Smart Shuffle"
+            aria-pressed={smartWaiting}
+            title={smartWaiting ? "Smart Shuffle — suggestions queued" : "Smart Shuffle — add suggestions from this track"}
+            onClick={() => void smartShuffle()}
+          >
+            <SparklesIcon size={16} />
           </button>
           <button className="bar__ctrl" aria-label="Previous" title="Previous" onClick={previous}>
             <PrevIcon size={18} />

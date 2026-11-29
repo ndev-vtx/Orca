@@ -159,7 +159,7 @@ interface PlaybackState {
   lyrics: LyricLine[];
   lyricsPlain: string | null;
 
-  play(songs: SongDto[], startIndex?: number, context?: string): void;
+  play(songs: SongDto[], startIndex?: number, context?: string, startAtMs?: number): void;
   playSong(song: SongDto, context?: string): void;
   playAt(index: number): void;
   addToQueue(song: SongDto): void;
@@ -180,6 +180,10 @@ interface PlaybackState {
   setAutoQueue(enabled: boolean): void;
   setNormalizeVolume(enabled: boolean): void;
   setPlaybackRate(rate: number): void;
+  /** Smart Shuffle: append fresh suggestions from the current track's radio.
+   *  The added videoIds land in `smartUpcoming` for the #4D6BFE indicator. */
+  smartShuffle(): Promise<void>;
+  smartUpcoming: string[];
   setSlowedReverb(on: boolean): void;
   setSleepTimer(mode: "15" | "30" | "60" | "track" | null): void;
   toggleLyrics(): void;
@@ -192,6 +196,7 @@ interface PlaybackState {
 let noticeTimer: number | null = null;
 let sessionSaveTimer: number | null = null;
 let sleepTimerHandle: number | null = null;
+let smartShuffleInFlight = false;
 let engineBound = false;
 /*
  * Dead-track bookkeeping with a TTL (C2 fix): a track that failed is only
@@ -541,6 +546,9 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
       positionMs: 0,
       durationMs: 0,
       lastError: "",
+      /* A suggestion that starts playing is no longer "upcoming" — keeps the
+         Smart Shuffle indicator honest about what is still waiting. */
+      smartUpcoming: get().smartUpcoming.filter((id) => id !== song.videoId),
     });
     updateMediaSession(song);
     /* Native APK: keep the foreground media service in sync (wake lock +
@@ -599,6 +607,7 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
     cursor: restoredSession ? restoredSession.cursor : -1,
     current: restoredSession ? restoredSession.queue[restoredSession.cursor] ?? null : null,
     context: restoredSession ? restoredSession.context : "manual",
+    smartUpcoming: [],
     playing: false,
     loading: false,
     notice: "",
@@ -640,7 +649,7 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
       document.addEventListener("visibilitychange", onVisibilityChange);
     },
 
-    play: (songs, startIndex = 0, context = "manual") => {
+    play: (songs, startIndex = 0, context = "manual", startAtMs = 0) => {
       const filtered = songs.filter((s) => !!s.videoId);
       if (filtered.length === 0) return;
       const index = Math.max(0, Math.min(startIndex, filtered.length - 1));
@@ -653,10 +662,60 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
         queue: filtered,
         cursor: index,
         context,
+        smartUpcoming: [],
       });
-      startLoad(song, 0);
+      startLoad(song, startAtMs);
       scheduleSessionSave();
       if (filtered.length <= index + 1) expandRadio(song);
+    },
+
+    smartShuffle: async () => {
+      const seed = get().current;
+      if (!seed) {
+        announce("play something first");
+        return;
+      }
+      if (smartShuffleInFlight) return;
+      smartShuffleInFlight = true;
+      try {
+        const similar = await api.similar(seed.videoId);
+        if (loadedId !== seed.videoId) return;
+        const state = get();
+        const known = new Set(state.queue.map((t) => t.videoId));
+        const fresh = similar
+          .filter(
+            (t) =>
+              t.videoId &&
+              ["song", "video", ""].includes(t.type || "song") &&
+              !known.has(t.videoId) &&
+              !isDead(t.videoId),
+          )
+          .slice(0, 8);
+        if (fresh.length === 0) {
+          announce("no fresh suggestions right now");
+          return;
+        }
+        /* Each press refreshes the batch: previously suggested tracks that
+           have not been played yet are replaced by the new set. */
+        const smartSet = new Set(state.smartUpcoming);
+        const kept = state.queue.filter(
+          (t, i) => !(i > state.cursor && smartSet.has(t.videoId)),
+        );
+        const nextQueue = [...kept, ...fresh].slice(0, MAX_QUEUE_SIZE);
+        set({
+          queue: nextQueue,
+          smartUpcoming: fresh.map((t) => t.videoId),
+        });
+        for (const t of fresh) rememberSong(t);
+        scheduleSessionSave();
+        announce(
+          `smart shuffle — ${fresh.length} suggestion${fresh.length === 1 ? "" : "s"} added`,
+        );
+      } catch {
+        announce("smart shuffle unavailable right now");
+      } finally {
+        smartShuffleInFlight = false;
+      }
     },
 
     playSong: (song, context = "radio") => {

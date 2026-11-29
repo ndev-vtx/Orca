@@ -133,3 +133,9 @@ export const SettingsIcon = (p: IconProps) =>
 
 export const MoreIcon = (p: IconProps) =>
   base(p, <><circle cx="12" cy="5" r="1.9" /><circle cx="12" cy="12" r="1.9" /><circle cx="12" cy="19" r="1.9" /></>);
+
+export const SparklesIcon = (p: IconProps) =>
+  base(
+    p,
+    <path d="M12 2.6 13.9 8 19.4 9.9 13.9 11.8 12 17.2 10.1 11.8 4.6 9.9 10.1 8 12 2.6Zm7 10.4 1 2.9 2.9 1-2.9 1-1 2.9-1-2.9-2.9-1 2.9-1 1-2.9ZM5 13.5l.8 2.2 2.2.8-2.2.8L5 19.5l-.8-2.2L2 16.5l2.2-.8.8-2.2Z" />,
+  );

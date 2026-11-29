@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { api } from "../services/api";
 import { useLibraryStore } from "../state/libraryStore";
 import { usePlayerStore } from "../state/player";
 import { useUiStore } from "../state/uiStore";
@@ -23,6 +24,9 @@ export default function PlaylistPickerModal() {
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [error, setError] = useState("");
+  /* Duplicate guard: a playlist that already contains the track shows a
+     warning with an explicit "Add anyway" instead of silently duplicating. */
+  const [dupCheck, setDupCheck] = useState<{ id: number; name: string } | null>(null);
 
   useEffect(() => {
     if (song) void refreshPlaylists();
@@ -37,7 +41,27 @@ export default function PlaylistPickerModal() {
     return () => window.removeEventListener("keydown", onKey);
   }, [song, closePicker]);
 
+  useEffect(() => {
+    setDupCheck(null);
+  }, [song]);
+
   if (!song) return null;
+
+  /* Check the playlist's contents first — duplicates warn instead of add. */
+  const pick = async (id: number, name: string) => {
+    if (busy) return;
+    setError("");
+    try {
+      const detail = await api.playlist(id);
+      if (detail.tracks.some((t) => t.videoId === song.videoId)) {
+        setDupCheck({ id, name });
+        return;
+      }
+    } catch {
+      /* detail fetch failed — fall through and add normally */
+    }
+    await add(id, name);
+  };
 
   const add = async (id: number, name: string) => {
     if (busy) return;
@@ -155,19 +179,41 @@ export default function PlaylistPickerModal() {
             {playlists.map((pl) => (
               <button
                 key={pl.id}
-                className="picker__row"
+                className={`picker__row${dupCheck?.id === pl.id ? " picker__row--dup" : ""}`}
                 disabled={busy}
-                onClick={() => void add(pl.id, pl.name)}
+                onClick={() => void pick(pl.id, pl.name)}
               >
                 <span className="picker__row-name">{pl.name}</span>
                 <span className="picker__row-count">
-                  {pl.trackCount} {pl.trackCount === 1 ? "track" : "tracks"}
+                  {dupCheck?.id === pl.id
+                    ? "already has this track"
+                    : `${pl.trackCount} ${pl.trackCount === 1 ? "track" : "tracks"}`}
                 </span>
               </button>
             ))}
             <button className="picker__new-btn" onClick={() => setCreating(true)}>
               + New playlist
             </button>
+          </div>
+        )}
+
+        {dupCheck && (
+          <div className="picker__dup" role="alert">
+            <p className="picker__dup-text">
+              “{song.title}” is already in {dupCheck.name}.
+            </p>
+            <div className="picker__dup-actions">
+              <button className="modal__btn modal__btn--ghost" onClick={() => setDupCheck(null)}>
+                Cancel
+              </button>
+              <button
+                className="modal__btn modal__btn--primary"
+                disabled={busy}
+                onClick={() => void add(dupCheck.id, dupCheck.name)}
+              >
+                Add anyway
+              </button>
+            </div>
           </div>
         )}
 

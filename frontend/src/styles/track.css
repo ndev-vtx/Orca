@@ -290,6 +290,31 @@
   border-radius: 6px;
   object-fit: cover;
 }
+
+/* Duplicate warning (track already in the picked playlist). */
+.picker__row--dup {
+  border-color: rgba(255, 176, 32, 0.5);
+}
+.picker__row--dup .picker__row-count {
+  color: #ffb020;
+}
+.picker__dup {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid rgba(255, 176, 32, 0.4);
+  border-radius: 8px;
+  background: rgba(255, 176, 32, 0.08);
+}
+.picker__dup-text {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--orca-text);
+}
+.picker__dup-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
 .picker__empty {
   text-align: center;
   padding: 22px 10px;
