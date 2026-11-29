@@ -96,8 +96,16 @@ public class MediaPlaybackService extends Service {
 
         session = new MediaSessionCompat(this, "OrcaPlayback");
         session.setCallback(new MediaSessionCompat.Callback() {
-            @Override public void onPlay() { emitCommand("playpause"); }
-            @Override public void onPause() { emitCommand("playpause"); }
+            /* With the native (ExoPlayer) sink, play/pause are handled right
+               here — no WebView round-trip, so lock-screen controls keep
+               working even when the WebView is paused. Next/prev stay with
+               the web layer, which owns the queue. */
+            @Override public void onPlay() {
+                if (hasNativeStream()) nativePlay(); else emitCommand("playpause");
+            }
+            @Override public void onPause() {
+                if (hasNativeStream()) nativePause(); else emitCommand("playpause");
+            }
             @Override public void onSkipToNext() { emitCommand("next"); }
             @Override public void onSkipToPrevious() { emitCommand("prev"); }
         });
@@ -117,6 +125,13 @@ public class MediaPlaybackService extends Service {
             /* A started-foreground service must call startForeground promptly
                on every startForegroundService() — even command-only relaunches. */
             if (session != null) startAsForeground();
+            if (ACTION_PLAYPAUSE.equals(action) && hasNativeStream()) {
+                /* Native sink live: control ExoPlayer directly — the media
+                   notification keeps working even if the WebView is dead. */
+                if ("true".equals(playing)) nativePause();
+                else nativePlay();
+                return START_STICKY;
+            }
             if (ACTION_NEXT.equals(action)) emitCommand("next");
             else if (ACTION_PREV.equals(action)) emitCommand("prev");
             else emitCommand("playpause");
@@ -257,6 +272,14 @@ public class MediaPlaybackService extends Service {
 
     public void nativeSetVolume(float volume) {
         if (player != null) player.setVolume(Math.max(0f, Math.min(1f, volume)));
+    }
+
+    /** Playback speed (and pitch, for slowed/sped-up character). */
+    public void nativeSetRate(float speed, float pitch) {
+        if (player != null) {
+            player.setPlaybackSpeed(Math.max(0.5f, Math.min(2.5f, speed)));
+            player.setPitch(Math.max(0.5f, Math.min(2.5f, pitch)));
+        }
     }
 
     /** Full stop: drop the stream and let the process idle (wake lock released by onDestroy caller). */

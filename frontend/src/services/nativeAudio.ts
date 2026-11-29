@@ -31,6 +31,7 @@ interface OrcaMediaNativePlugin {
   nativePlay?: () => Promise<void>;
   nativePause?: () => Promise<void>;
   nativeSeek?: (opts: { positionMs: number }) => Promise<void>;
+  nativeRate?: (opts: { speed: number; pitch: number }) => Promise<void>;
   nativeStop?: () => Promise<void>;
   nativeVolume?: (opts: { volume: number }) => Promise<void>;
 }
@@ -75,6 +76,12 @@ export function nativeAudioSeek(positionMs: number): void {
   const p = plugin();
   if (!p?.nativeSeek) return;
   void p.nativeSeek({ positionMs }).catch(() => undefined);
+}
+
+export function nativeAudioRate(speed: number, pitch: number): void {
+  const p = plugin();
+  if (!p?.nativeRate) return;
+  void p.nativeRate({ speed, pitch }).catch(() => undefined);
 }
 
 export function nativeAudioStop(): void {

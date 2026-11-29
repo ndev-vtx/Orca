@@ -137,6 +137,18 @@ public class OrcaMediaPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void nativeRate(PluginCall call) {
+        Double speed = call.getDouble("speed");
+        Double pitch = call.getDouble("pitch");
+        if (speed != null && MediaPlaybackService.isRunning()) {
+            MediaPlaybackService.running().nativeSetRate(
+                (float) (double) speed,
+                pitch == null ? (float) (double) speed : (float) (double) pitch);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
     public void nativeVolume(PluginCall call) {
         Double volume = call.getDouble("volume");
         if (volume != null && MediaPlaybackService.isRunning()) {

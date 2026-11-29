@@ -30,12 +30,14 @@ import {
   SWITCH_TIMEOUT_MS,
 } from "../state/players";
 import { api } from "./api";
+import { resolveFromBrowser } from "./instances";
 import {
   isNativeAudioAvailable,
   nativeAudioLoad,
   nativeAudioPause,
   nativeAudioPlay,
   nativeAudioSeek,
+  nativeAudioRate,
   nativeAudioStop,
   nativeAudioVolume,
   onNativeAudioEvent,
@@ -50,8 +52,10 @@ export const RESUME_POSITION_MS = 3000;
 const SEEK_CONFIRM_MS = 1500;
 const SEEK_TOLERANCE_MS = 600;
 /* How long the native (ExoPlayer) sink may take to actually start sounding
- * before the IFrame sink takes over for the current track. */
-const NATIVE_FUSE_MS = 7000;
+ * before the IFrame sink takes over for the current track. Slightly generous:
+ * a native stream is the ONLY one that survives screen lock, so a few extra
+ * seconds of resolve wait beats losing background playback. */
+const NATIVE_FUSE_MS = 10000;
 
 /*
  * iOS Safari frequently refuses to start (and to seek inside) media that
@@ -202,6 +206,11 @@ export class AudioEngine {
   private ytVolume = 100;
   private ytMuted = false;
   private ytRate = 1.0;
+  private pitchShifted = false;
+  private reverbOn = false;
+  private audioCtx: AudioContext | null = null;
+  private srcNode: MediaElementAudioSourceNode | null = null;
+  private wetGain: GainNode | null = null;
   private ytOpened = false;
   private ytHost: HTMLElement | null = null;
   private ytPark: HTMLElement | null = null;
@@ -553,11 +562,88 @@ export class AudioEngine {
     }
   }
 
-  setRate(rate: number): void {
+  setRate(rate: number, pitchShifted = false): void {
     const bounded = Math.max(0.5, Math.min(2.5, rate));
     this.ytRate = bounded;
+    this.pitchShifted = pitchShifted;
     this.el.playbackRate = bounded;
+    /* preservesPitch=false gives the classic "sped-up / slowed" character on
+       the <audio> sink; the IFrame player cannot change pitch. */
+    try {
+      (this.el as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = pitchShifted;
+    } catch {
+      /* older browsers: rate without pitch shift */
+    }
     if (this.yt && this.ytReady) this.yt.setPlaybackRate(bounded);
+    if (isNativeAudioAvailable()) nativeAudioRate(bounded, pitchShifted ? bounded : 1.0);
+    this.applyAudioChain();
+  }
+
+  /* ------------------------------------------------ Slowed + Reverb ----- */
+
+  /*
+   * One-click "Slowed + Reverb". The rate half works on every sink; the
+   * reverb half is a Web Audio chain (low-pass + generated-impulse
+   * convolver) that can only be attached to the <audio> sink — and only for
+   * same-origin streams (the Orca proxy path): a cross-origin stream routed
+   * through Web Audio would be tainted and output silence, so the chain is
+   * skipped there and only the slowed rate applies.
+   */
+  setReverb(on: boolean): void {
+    this.reverbOn = on;
+    this.applyAudioChain();
+  }
+
+  private ensureAudioGraph(): boolean {
+    if (this.audioCtx) return true;
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return false;
+    try {
+      this.audioCtx = new Ctx();
+      const ctx = this.audioCtx;
+      this.srcNode = ctx.createMediaElementSource(this.el);
+      const dryGain = ctx.createGain();
+      this.wetGain = ctx.createGain();
+      this.wetGain.gain.value = 0;
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = "lowpass";
+      lowpass.frequency.value = 7800;
+      const convolver = ctx.createConvolver();
+      convolver.buffer = this.makeImpulse(ctx, 1.9, 2.6);
+      this.srcNode.connect(dryGain).connect(ctx.destination);
+      this.srcNode.connect(lowpass).connect(convolver).connect(this.wetGain).connect(ctx.destination);
+      return true;
+    } catch {
+      this.audioCtx = null;
+      this.srcNode = null;
+      return false;
+    }
+  }
+
+  private makeImpulse(ctx: AudioContext, seconds: number, decay: number): AudioBuffer {
+    const rate = ctx.sampleRate;
+    const len = Math.max(1, Math.floor(rate * seconds));
+    const impulse = ctx.createBuffer(2, len, rate);
+    for (let ch = 0; ch < 2; ch += 1) {
+      const data = impulse.getChannelData(ch);
+      for (let i = 0; i < len; i += 1) {
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+      }
+    }
+    return impulse;
+  }
+
+  private applyAudioChain(): void {
+    if (!this.reverbOn) {
+      if (this.wetGain) this.wetGain.gain.value = 0;
+      return;
+    }
+    /* Same-origin streams only (proxy/relay URLs) — cross-origin media
+       routed through Web Audio would be silenced by the taint rules. */
+    if (this.sink !== "audio" || !this.sourceUrl) return;
+    if (!this.ensureAudioGraph() || !this.wetGain) return;
+    void this.audioCtx?.resume().catch(() => undefined);
+    this.wetGain.gain.value = 0.32;
   }
 
   /* ----------------------------------------------------- YT sink ------- */
@@ -759,9 +845,14 @@ export class AudioEngine {
     /*
      * NATIVE SINK (Android APK): resolve a direct stream URL and play it in
      * the foreground service's ExoPlayer — the only path that survives
-     * screen lock with 100% reliability. A resolve call can be slow (mirror
-     * ladder), so a 7s fuse guards the attempt: if no native audio has
-     * started by then, the IFrame sink loads the same track instantly.
+     * screen lock with 100% reliability. Two resolvers are raced:
+     *   - the Orca backend (works on locally run instances),
+     *   - public mirrors fetched from the device itself (resolveFromBrowser):
+     *     on the APK the request leaves the phone's own residential IP, which
+     *     YouTube's datacenter bot-checks never flag, so a playable URL is
+     *     usually available even when the serverless backend cannot extract
+     *     one. First valid URL wins; a 7s fuse bounds the wait and falls
+     *     back to the IFrame sink so a slow resolve never delays playback.
      */
     if (isNativeAudioAvailable()) {
       this.sink = "native";
@@ -770,33 +861,99 @@ export class AudioEngine {
       this.nativePlaying = false;
       if (this.yt && this.ytReady) this.yt.stopVideo();
       this.clearNativeFuse();
+      let settled = false;
+      const fallToIframe = (): void => {
+        if (settled) return;
+        settled = true;
+        this.clearNativeFuse();
+        this.activateYtSink(token, sourceId, videoId, resumeAtMs);
+      };
+      const playNative = (url: string): void => {
+        if (settled) return;
+        settled = true;
+        this.clearNativeFuse();
+        nativeAudioLoad(url, resumeAtMs);
+        /* Re-apply the persisted speed/pitch — ExoPlayer may reset playback
+           parameters when a new media item is prepared. */
+        nativeAudioRate(this.ytRate, this.pitchShifted ? this.ytRate : 1.0);
+      };
       this.nativeFuse = window.setTimeout(() => {
         this.nativeFuse = null;
         if (this.sink !== "native" || this.nativePlaying || this.sourceId !== sourceId) return;
         if (token !== this.loadToken) return;
         /* Fuse expired — instant IFrame fallback for this track. */
-        this.activateYtSink(token, sourceId, videoId, resumeAtMs);
+        fallToIframe();
       }, NATIVE_FUSE_MS);
+      let pendingResolvers = 2;
+      const resolverFailed = (): void => {
+        pendingResolvers -= 1;
+        if (pendingResolvers === 0) fallToIframe();
+      };
+      /* Mirrors first: their URLs are validated from the device's own
+         connection and are never locked to the server's IP. The backend
+         resolver still races (best path on locally run instances). */
+      void resolveFromBrowser(videoId)
+        .then((remote) => {
+          if (token !== this.loadToken || this.sink !== "native" || this.sourceId !== sourceId) return;
+          if (!remote) {
+            resolverFailed();
+            return;
+          }
+          playNative(remote.url);
+        })
+        .catch(() => {
+          if (this.sink !== "native" || token !== this.loadToken) return;
+          resolverFailed();
+        });
       void api
         .resolveStream(videoId)
         .then((res) => {
           if (token !== this.loadToken || this.sink !== "native" || this.sourceId !== sourceId) return;
           if (res.error || !res.url) {
-            /* No stream — drop the fuse and fall through to the IFrame. */
-            this.clearNativeFuse();
-            this.activateYtSink(token, sourceId, videoId, resumeAtMs);
+            resolverFailed();
             return;
           }
-          nativeAudioLoad(res.url, resumeAtMs);
+          playNative(res.url);
         })
         .catch(() => {
-          if (token !== this.loadToken || this.sink !== "native" || this.sourceId !== sourceId) return;
-          this.clearNativeFuse();
-          this.activateYtSink(token, sourceId, videoId, resumeAtMs);
+          if (this.sink !== "native" || token !== this.loadToken) return;
+          resolverFailed();
         });
       return;
     }
     this.activateYtSink(token, sourceId, videoId, resumeAtMs);
+  }
+
+  /*
+   * Play an already-resolved stream URL on the best available sink. Inside
+   * the APK that is ALWAYS the native ExoPlayer — a resolved URL must never
+   * fall back to the WebView <audio> element, which Android suspends when
+   * the screen locks or the app is backgrounded. Elsewhere (desktop web)
+   * it is the plain <audio> fallback with resume-at-position handling.
+   */
+  loadUrl(url: string, sourceId: string, resumeAtMs: number): void {
+    if (isNativeAudioAvailable()) {
+      this.sink = "native";
+      this.nativePosMs = 0;
+      this.nativeDurMs = 0;
+      this.nativePlaying = false;
+      this.playingReported = false;
+      this.ytOpened = false;
+      this.lastPosMs = -1;
+      this.lastDurMs = -1;
+      this.sourceId = sourceId;
+      this.sourceUrl = url;
+      this.savedPositionMs = resumeAtMs;
+      this.pendingResumeMs = null;
+      this.pendingSeekMs = null;
+      this.generation += 1;
+      if (this.yt && this.ytReady) this.yt.stopVideo();
+      this.armWatchdog();
+      nativeAudioLoad(url, resumeAtMs);
+      nativeAudioRate(this.ytRate, this.pitchShifted ? this.ytRate : 1.0);
+      return;
+    }
+    this.resumeAt(url, sourceId, resumeAtMs);
   }
 
   /* ---------------------------------------------- URL (audio) sink ----- */
@@ -815,6 +972,7 @@ export class AudioEngine {
     this.clearStallTimer();
     if (this.yt && this.ytReady) this.yt.stopVideo();
     this.el.src = url;
+    this.applyAudioChain(); /* re-arm Slowed+Reverb wet path if enabled */
     this.el.load();
     this.armWatchdog();
     void this.el.play().catch(() => undefined);

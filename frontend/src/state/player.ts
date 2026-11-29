@@ -38,6 +38,8 @@ export const PLAYER_REPEAT_KEY = "orca.player.repeat";
 export const PLAYER_SHUFFLE_KEY = "orca.player.shuffle";
 export const PLAYER_AUTOQUEUE_KEY = "orca.player.autoqueue";
 export const PLAYER_NORMALIZE_KEY = "orca.player.normalize";
+export const PLAYER_RATE_KEY = "orca.player.rate";
+export const PLAYER_SLOWED_KEY = "orca.player.slowed";
 
 const MAX_QUEUE_SIZE = 200;
 const NOTICE_MS = 2600;
@@ -147,6 +149,10 @@ interface PlaybackState {
   shuffle: boolean;
   autoQueue: boolean;
   playbackRate: number;
+  /** One-click Slowed + Reverb (0.85× + pitch shift + reverb wet path). */
+  slowedReverb: boolean;
+  /** Sleep timer: timed countdown or "end of track". Null = off. */
+  sleepTimer: { mode: "time" | "track"; endsAt?: number } | null;
   lyricsOpen: boolean;
   lyricsStatus: LyricsStatus;
   lyricsVideoId: string | null;
@@ -174,6 +180,8 @@ interface PlaybackState {
   setAutoQueue(enabled: boolean): void;
   setNormalizeVolume(enabled: boolean): void;
   setPlaybackRate(rate: number): void;
+  setSlowedReverb(on: boolean): void;
+  setSleepTimer(mode: "15" | "30" | "60" | "track" | null): void;
   toggleLyrics(): void;
   ensureLyrics(): Promise<void>;
   clearNotice(): void;
@@ -183,6 +191,7 @@ interface PlaybackState {
 
 let noticeTimer: number | null = null;
 let sessionSaveTimer: number | null = null;
+let sleepTimerHandle: number | null = null;
 let engineBound = false;
 /*
  * Dead-track bookkeeping with a TTL (C2 fix): a track that failed is only
@@ -297,7 +306,11 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
     if (proxyTried.has(song.videoId)) return false;
     proxyTried.add(song.videoId);
     announce("retrying through the Orca proxy");
-    audioEngine.resumeAt(proxyStreamUrl(song), song.videoId, atMs);
+    /*
+     * loadUrl routes to the native ExoPlayer sink inside the APK (survives
+     * screen lock / backgrounding) and to the <audio> fallback elsewhere.
+     */
+    audioEngine.loadUrl(proxyStreamUrl(song), song.videoId, atMs);
     return true;
   }
 
@@ -314,7 +327,7 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
       if (res.url && !res.error) {
         switching = true;
         set({ loading: true, lastError: "" });
-        audioEngine.resumeAt(res.url, song.videoId, atMs);
+        audioEngine.loadUrl(res.url, song.videoId, atMs);
         return;
       }
     } catch {
@@ -339,7 +352,7 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
       }
       switching = true;
       set({ loading: true, lastError: "" });
-      audioEngine.resumeAt(remote.url, song.videoId, atMs);
+      audioEngine.loadUrl(remote.url, song.videoId, atMs);
     })();
     return true;
   }
@@ -479,6 +492,14 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
         break;
       case "ended": {
         if (!event.sourceId || loadedId !== event.sourceId) break;
+        /* Sleep timer "end of track": stop here instead of advancing. */
+        const timer = get().sleepTimer;
+        if (timer && timer.mode === "track") {
+          set({ sleepTimer: null });
+          audioEngine.pause();
+          announce("sleep timer — paused");
+          break;
+        }
         get().next(false);
         break;
       }
@@ -590,7 +611,9 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
     repeat: loadRepeat(),
     shuffle: loadBool(PLAYER_SHUFFLE_KEY),
     autoQueue: loadBool(PLAYER_AUTOQUEUE_KEY, true),
-    playbackRate: 1.0,
+    playbackRate: loadInt(PLAYER_RATE_KEY, 100, 50, 250) / 100,
+    slowedReverb: loadBool(PLAYER_SLOWED_KEY),
+    sleepTimer: null,
     lyricsOpen: false,
     lyricsStatus: "idle",
     lyricsVideoId: null,
@@ -601,6 +624,10 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
       if (engineBound) return;
       engineBound = true;
       audioEngine.setVolume(get().volume, get().muted, get().normalizeVolume);
+      /* Re-apply persisted playback speed / Slowed + Reverb on boot. */
+      const st = get();
+      audioEngine.setReverb(st.slowedReverb);
+      audioEngine.setRate(st.playbackRate, st.slowedReverb);
       audioEngine.subscribe(onEngineEvent);
       wireMediaSession();
       // Flush the queue snapshot when the tab is closed or hidden mid-play.
@@ -876,8 +903,53 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
 
     setPlaybackRate: (rate) => {
       const bounded = Math.max(0.5, Math.min(2.5, rate));
-      audioEngine.setRate(bounded);
-      set({ playbackRate: bounded });
+      localStorage.setItem(PLAYER_RATE_KEY, String(Math.round(bounded * 100)));
+      /* Speed presets keep pitch (podcast-style); picking a speed turns the
+         Slowed + Reverb mode off. */
+      set({ playbackRate: bounded, slowedReverb: false });
+      localStorage.setItem(PLAYER_SLOWED_KEY, "0");
+      audioEngine.setReverb(false);
+      audioEngine.setRate(bounded, false);
+    },
+
+    setSlowedReverb: (on) => {
+      localStorage.setItem(PLAYER_SLOWED_KEY, on ? "1" : "0");
+      set({ slowedReverb: on });
+      audioEngine.setReverb(on);
+      audioEngine.setRate(on ? 0.85 : 1.0, on);
+      if (on) set({ playbackRate: 0.85 });
+      else set({ playbackRate: 1.0 });
+      localStorage.setItem(PLAYER_RATE_KEY, on ? "85" : "100");
+      announce(on ? "slowed + reverb on" : "standard speed");
+    },
+
+    setSleepTimer: (mode) => {
+      if (sleepTimerHandle !== null) {
+        window.clearTimeout(sleepTimerHandle);
+        sleepTimerHandle = null;
+      }
+      if (mode === null) {
+        set({ sleepTimer: null });
+        announce("sleep timer off");
+        return;
+      }
+      if (mode === "track") {
+        set({ sleepTimer: { mode: "track" } });
+        announce("sleep timer — stop after this track");
+        return;
+      }
+      const minutes = mode === "15" ? 15 : mode === "30" ? 30 : 60;
+      const endsAt = Date.now() + minutes * 60 * 1000;
+      set({ sleepTimer: { mode: "time", endsAt } });
+      announce(`sleep timer — ${minutes} minutes`);
+      sleepTimerHandle = window.setTimeout(() => {
+        sleepTimerHandle = null;
+        set({ sleepTimer: null });
+        if (get().playing) {
+          audioEngine.pause();
+          announce("sleep timer — paused");
+        }
+      }, minutes * 60 * 1000);
     },
 
     toggleLyrics: () => {

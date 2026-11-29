@@ -215,6 +215,57 @@
   padding-top: 8px;
 }
 
+/* Menu sub-groups (playback speed / sleep timer). */
+.ctxmenu__group {
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  margin-top: 6px;
+  padding: 8px 10px 4px;
+}
+.ctxmenu__grouplabel {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--orca-text-dim);
+}
+.ctxmenu__pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ctxmenu__pill {
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--orca-text-dim);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ctxmenu__pill:hover {
+  border-color: var(--orca-accent);
+  color: var(--orca-text);
+}
+.ctxmenu__pill--on {
+  background: var(--orca-accent);
+  border-color: var(--orca-accent);
+  color: #fff;
+}
+.ctxmenu__pill--on:hover {
+  background: var(--orca-accent-hover);
+  border-color: var(--orca-accent-hover);
+}
+.ctxmenu__pill--danger {
+  border-color: rgba(255, 107, 107, 0.4);
+  color: #ff6b6b;
+}
+.ctxmenu__pill--danger:hover {
+  background: rgba(255, 107, 107, 0.12);
+  border-color: #ff6b6b;
+}
+
 /* ---------- Add-to-playlist picker ---------- */
 .picker-overlay {
   align-items: flex-start;

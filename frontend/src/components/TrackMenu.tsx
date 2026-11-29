@@ -22,6 +22,12 @@ export default function TrackMenu() {
   const addToQueue = usePlayerStore((s) => s.addToQueue);
   const removeFromPlaylistApi = useLibraryStore((s) => s.removeFromPlaylist);
   const notify = usePlayerStore((s) => s.notify);
+  const playbackRate = usePlayerStore((s) => s.playbackRate);
+  const slowedReverb = usePlayerStore((s) => s.slowedReverb);
+  const sleepTimer = usePlayerStore((s) => s.sleepTimer);
+  const setPlaybackRate = usePlayerStore((s) => s.setPlaybackRate);
+  const setSlowedReverb = usePlayerStore((s) => s.setSlowedReverb);
+  const setSleepTimer = usePlayerStore((s) => s.setSleepTimer);
   const ref = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -111,8 +117,9 @@ export default function TrackMenu() {
   }
 
   // Estimate the rendered height so a menu opened near the bottom edge stays
-  // inside the viewport instead of clipping off-screen.
-  const estimatedHeight = 60 + items.length * 38;
+  // inside the viewport instead of clipping off-screen (includes the playback
+  // speed + sleep timer groups).
+  const estimatedHeight = 205 + items.length * 38;
 
   return createPortal(
     <div
@@ -142,6 +149,65 @@ export default function TrackMenu() {
           {item.hint && <span className="ctxmenu__hint">{item.hint}</span>}
         </button>
       ))}
+
+      {/* Playback speed — applies instantly; the menu stays open so presets
+          can be compared by ear. Slowed + Reverb keeps pitch down on sinks
+          that support it (audio/native); the IFrame sink gets the 0.85x rate. */}
+      <div className="ctxmenu__group">
+        <p className="ctxmenu__grouplabel">Playback speed</p>
+        <div className="ctxmenu__pills">
+          {[0.75, 1, 1.25].map((rate) => (
+            <button
+              key={rate}
+              className={`ctxmenu__pill${!slowedReverb && Math.abs(playbackRate - rate) < 0.001 ? " ctxmenu__pill--on" : ""}`}
+              onClick={() => setPlaybackRate(rate)}
+            >
+              {rate}×
+            </button>
+          ))}
+          <button
+            className={`ctxmenu__pill${slowedReverb ? " ctxmenu__pill--on" : ""}`}
+            onClick={() => setSlowedReverb(!slowedReverb)}
+          >
+            Slowed + Reverb
+          </button>
+        </div>
+      </div>
+
+      {/* Sleep timer — pauses playback after the chosen delay or at the end
+          of the current track. */}
+      <div className="ctxmenu__group">
+        <p className="ctxmenu__grouplabel">
+          Sleep timer
+          {sleepTimer?.mode === "time" && sleepTimer.endsAt
+            ? ` · ${Math.max(1, Math.ceil((sleepTimer.endsAt - Date.now()) / 60000))} min left`
+            : sleepTimer?.mode === "track"
+              ? " · after this track"
+              : ""}
+        </p>
+        <div className="ctxmenu__pills">
+          {(["15", "30", "60"] as const).map((minutes) => (
+            <button
+              key={minutes}
+              className={`ctxmenu__pill${sleepTimer?.mode === "time" && sleepTimer.endsAt && Math.ceil((sleepTimer.endsAt - Date.now()) / 60000) === Number(minutes) ? " ctxmenu__pill--on" : ""}`}
+              onClick={act(() => setSleepTimer(minutes))}
+            >
+              {minutes} min
+            </button>
+          ))}
+          <button
+            className={`ctxmenu__pill${sleepTimer?.mode === "track" ? " ctxmenu__pill--on" : ""}`}
+            onClick={act(() => setSleepTimer("track"))}
+          >
+            End of track
+          </button>
+          {sleepTimer && (
+            <button className="ctxmenu__pill ctxmenu__pill--danger" onClick={act(() => setSleepTimer(null))}>
+              Turn off
+            </button>
+          )}
+        </div>
+      </div>
     </div>,
     document.body,
   );
