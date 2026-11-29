@@ -277,8 +277,10 @@ public class MediaPlaybackService extends Service {
     /** Playback speed (and pitch, for slowed/sped-up character). */
     public void nativeSetRate(float speed, float pitch) {
         if (player != null) {
-            player.setPlaybackSpeed(Math.max(0.5f, Math.min(2.5f, speed)));
-            player.setPitch(Math.max(0.5f, Math.min(2.5f, pitch)));
+            float s = Math.max(0.5f, Math.min(2.5f, speed));
+            float p = Math.max(0.5f, Math.min(2.5f, pitch));
+            // ExoPlayer has no setPitch() — speed/pitch travel together in PlaybackParameters.
+            player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(s, p));
         }
     }
 
