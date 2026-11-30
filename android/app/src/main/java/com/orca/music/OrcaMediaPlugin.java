@@ -188,7 +188,10 @@ public class OrcaMediaPlugin extends Plugin {
             .putExtra("title", call.getString("title", "Orca"))
             .putExtra("artist", call.getString("artist", ""));
         try {
-            startService(intent);
+            /* Plain startService (NOT startForegroundService): the preload
+               path never shows its own foreground state, and this call only
+               happens while the app is in the foreground. */
+            getContext().startService(intent);
             call.resolve();
         } catch (Exception ex) {
             call.reject("could not reach media service", ex);
