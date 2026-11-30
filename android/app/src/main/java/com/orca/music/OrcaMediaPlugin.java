@@ -90,8 +90,9 @@ public class OrcaMediaPlugin extends Plugin {
         long resumeMs = call.getDouble("resumeMs") == null
             ? 0L
             : (long) (double) call.getDouble("resumeMs");
+        String videoId = call.getString("videoId", "");
         if (MediaPlaybackService.isRunning()) {
-            MediaPlaybackService.running().nativeLoad(url, resumeMs);
+            MediaPlaybackService.running().nativeLoad(url, resumeMs, videoId);
             call.resolve();
             return;
         }
@@ -99,6 +100,7 @@ public class OrcaMediaPlugin extends Plugin {
             .setAction(MediaPlaybackService.ACTION_NATIVE_LOAD)
             .putExtra("url", url)
             .putExtra("resumeMs", resumeMs)
+            .putExtra("videoId", videoId)
             .putExtra("title", call.getString("title", "Orca"))
             .putExtra("artist", call.getString("artist", ""));
         try {
@@ -154,6 +156,49 @@ public class OrcaMediaPlugin extends Plugin {
         if (volume != null && MediaPlaybackService.isRunning()) {
             MediaPlaybackService.running().nativeSetVolume((float) (double) volume);
         }
+        call.resolve();
+    }
+
+    /*
+     * Queue the NEXT track's resolved stream URL inside the service's
+     * ExoPlayer: when the current item ends, playback advances natively —
+     * gapless in the foreground and immune to WebView suspension in the
+     * background (the web layer is no longer needed to start the next song).
+     */
+    @PluginMethod
+    public void nativePreload(PluginCall call) {
+        String url = call.getString("url", "");
+        String videoId = call.getString("videoId", "");
+        if (url.isEmpty() || videoId.isEmpty()) {
+            call.reject("url and videoId required");
+            return;
+        }
+        if (MediaPlaybackService.isRunning()) {
+            MediaPlaybackService.running().nativePreload(
+                url, videoId,
+                call.getString("title", "Orca"),
+                call.getString("artist", ""));
+            call.resolve();
+            return;
+        }
+        Intent intent = new Intent(getContext(), MediaPlaybackService.class)
+            .setAction(MediaPlaybackService.ACTION_NATIVE_PRELOAD)
+            .putExtra("url", url)
+            .putExtra("videoId", videoId)
+            .putExtra("title", call.getString("title", "Orca"))
+            .putExtra("artist", call.getString("artist", ""));
+        try {
+            startService(intent);
+            call.resolve();
+        } catch (Exception ex) {
+            call.reject("could not reach media service", ex);
+        }
+    }
+
+    /* Web layer resumed — publish authoritative native playback state. */
+    @PluginMethod
+    public void nativeSync(PluginCall call) {
+        MediaPlaybackService.requestSyncInstance();
         call.resolve();
     }
 }

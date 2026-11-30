@@ -385,3 +385,10 @@
   margin-left: 6px;
   color: var(--orca-accent, #4d6bfe);
 }
+
+/* Drag & drop target highlight (drop a track row onto a playlist). */
+.libpane__row--drop {
+  outline: 1.5px solid var(--orca-accent, #4d6bfe);
+  outline-offset: -1.5px;
+  background: rgba(77, 107, 254, 0.14);
+}

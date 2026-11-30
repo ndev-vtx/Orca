@@ -56,6 +56,10 @@ public class MainActivity extends BridgeActivity {
             bridge.getWebView().onResume();
             bridge.getWebView().resumeTimers();
         }
+        /* The native ExoPlayer may have auto-advanced (preloaded queue) while
+           the WebView was frozen — publish authoritative state so the web UI
+           re-syncs to the track that is actually playing. */
+        MediaPlaybackService.requestSyncInstance();
     }
 
     @Override

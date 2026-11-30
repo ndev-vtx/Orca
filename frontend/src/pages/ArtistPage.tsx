@@ -59,6 +59,46 @@ export default function ArtistPage() {
     return gradient ? { background: gradient } : undefined;
   }, [ambient]);
 
+  /*
+   * Follow Artist: saved locally on this device (localStorage) — Orca's
+   * backend has no account-scoped artist store yet, so following is honest
+   * about its scope and keeps the button state across visits.
+   */
+  const followedKey = detail?.browseId ?? browseId ?? "";
+  const [followed, setFollowed] = useState(() => {
+    try {
+      return (JSON.parse(localStorage.getItem("orca.followedArtists") ?? "[]") as string[]).includes(
+        followedKey,
+      );
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      setFollowed(
+        (JSON.parse(localStorage.getItem("orca.followedArtists") ?? "[]") as string[]).includes(
+          followedKey,
+        ),
+      );
+    } catch {
+      /* storage unavailable */
+    }
+  }, [followedKey]);
+  const toggleFollow = () => {
+    if (!followedKey) return;
+    try {
+      const list = JSON.parse(localStorage.getItem("orca.followedArtists") ?? "[]") as string[];
+      const next = list.includes(followedKey)
+        ? list.filter((id) => id !== followedKey)
+        : [...list, followedKey];
+      localStorage.setItem("orca.followedArtists", JSON.stringify(next));
+      setFollowed(next.includes(followedKey));
+    } catch {
+      /* storage unavailable */
+    }
+  };
+
   const songs = detail?.songs ?? [];
   const isCurrentArtistPlaying = playing && songs.some((t) => t.videoId === currentId);
 
@@ -117,6 +157,13 @@ export default function ArtistPage() {
                     title="Shuffle this artist's tracks"
                   >
                     <ShuffleIcon size={15} /> Shuffle
+                  </button>
+                  <button
+                    className={`pill${followed ? " pill--active" : ""}`}
+                    onClick={toggleFollow}
+                    title={followed ? "Saved on this device" : "Save this artist on this device"}
+                  >
+                    {followed ? "Following" : "Follow Artist"}
                   </button>
                 </div>
               </div>

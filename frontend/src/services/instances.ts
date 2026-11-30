@@ -53,7 +53,7 @@ async function streamFetchable(url: string, instanceAlive: boolean): Promise<boo
   try {
     const res = await fetch(url, {
       headers: { Range: "bytes=0-1023" },
-      signal: await withTimeout(7000),
+      signal: await withTimeout(3500),
     });
     return res.ok || res.status === 206;
   } catch {
@@ -158,36 +158,30 @@ export async function resolveFromBrowser(videoId: string): Promise<RemoteStream 
   const cached = peekCachedStream(videoId);
   if (cached) return cached;
 
-  /* RACE, not ladder: every Piped instance is asked simultaneously (staggered
-     by 150ms to avoid a burst) with a per-instance timeout — the first
-     instance that returns a usable stream wins. The old sequential ladder
-     could burn 8s per dead instance before playback started. */
-  const raced = await Promise.any(
-    PIPED_APIS.map(async (base, i) => {
-      await new Promise((r) => setTimeout(r, i * 150));
-      const res = await fetch(`${base}/streams/${videoId}`, { signal: await withTimeout(4500) });
+  /* ONE combined race: every Piped AND Invidious instance is asked at the
+     same time (100ms stagger to avoid a burst), each with a short per-request
+     timeout — the first healthy answer wins outright. The previous two-wave
+     design waited for ALL Piped instances to fail (up to 4.5s) before even
+     starting Invidious, which is exactly the "track takes forever to start"
+     testers kept hitting. */
+  const raced = await Promise.any([
+    ...PIPED_APIS.map(async (base, i) => {
+      await new Promise((r) => setTimeout(r, i * 100));
+      const res = await fetch(`${base}/streams/${videoId}`, { signal: await withTimeout(3500) });
       if (!res.ok) throw new Error("bad status");
       const data = (await res.json()) as { audioStreams?: unknown[] };
       const best = pickPipedAudio(data.audioStreams ?? []);
       if (!best) throw new Error("no audio");
       return { url: best.url, via: `piped (${host(base)})` };
     }),
-  ).catch(() => null);
-
-  if (raced) {
-    streamCache.set(videoId, { ...raced, at: Date.now() });
-    return raced;
-  }
-
-  /* Invidious wave: also raced in parallel. */
-  const invidious = await Promise.any(
-    INVIDIOUS.map(async (base) => {
+    ...INVIDIOUS.map(async (base, i) => {
+      await new Promise((r) => setTimeout(r, 100 + i * 100));
       const url = `${base}/latest_version?id=${videoId}&itag=140&local=true`;
       if (!(await streamFetchable(url, true))) throw new Error("unfetchable");
       return { url, via: `invidious (${host(base)})` };
     }),
-  ).catch(() => null);
+  ]).catch(() => null);
 
-  if (invidious) streamCache.set(videoId, { ...invidious, at: Date.now() });
-  return invidious;
+  if (raced) streamCache.set(videoId, { ...raced, at: Date.now() });
+  return raced;
 }

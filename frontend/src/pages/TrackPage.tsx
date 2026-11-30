@@ -510,6 +510,14 @@ export function TrackRow({
       }}
       onTouchStart={onRowTouchStart}
       onTouchMove={onRowTouchMove}
+      /* Drag & drop: drop the row onto a sidebar playlist to add it. */
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.effectAllowed = "copy";
+        e.dataTransfer.setData("application/x-orca-track", JSON.stringify(track));
+        /* text/plain fallback for targets that only accept plain text. */
+        e.dataTransfer.setData("text/plain", track.videoId);
+      }}
     >
       <span className="tracktable__num">
         {active && playing ? (

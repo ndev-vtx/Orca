@@ -69,6 +69,7 @@ public class MediaPlaybackService extends Service {
     public static final String ACTION_NATIVE_LOAD = "com.orca.music.NATIVE_LOAD";
     public static final String ACTION_NATIVE_PLAY = "com.orca.music.NATIVE_PLAY";
     public static final String ACTION_NATIVE_PAUSE = "com.orca.music.NATIVE_PAUSE";
+    public static final String ACTION_NATIVE_PRELOAD = "com.orca.music.NATIVE_PRELOAD";
 
     /** Web-command relay, installed by OrcaMediaPlugin (bridge -> window event). */
     public interface Emitter {
@@ -106,6 +107,23 @@ public class MediaPlaybackService extends Service {
        is still starting and would otherwise be dropped. */
     private float rateSpeed = 1.0f;
     private float ratePitch = 1.0f;
+    /*
+     * Native queue continuation: the web layer preloads the NEXT track's
+     * resolved stream URL here while the current one plays. ExoPlayer then
+     * advances to it by itself when the current item ends — no WebView JS
+     * involved — so backgrounded / screen-locked playback keeps going even
+     * when Android freezes the page. Preloaded-track metadata is kept so the
+     * media notification follows the auto-advanced track.
+     */
+    private static class TrackMeta {
+        final String title;
+        final String artist;
+        TrackMeta(String title, String artist) {
+            this.title = title == null || title.isEmpty() ? "Orca" : title;
+            this.artist = artist == null ? "" : artist;
+        }
+    }
+    private final java.util.Map<String, TrackMeta> metaByVideoId = new java.util.concurrent.ConcurrentHashMap<>();
 
     @Override
     public void onCreate() {
@@ -125,8 +143,22 @@ public class MediaPlaybackService extends Service {
             @Override public void onPause() {
                 if (hasNativeStream()) nativePause(); else emitCommand("playpause");
             }
-            @Override public void onSkipToNext() { emitCommand("next"); }
-            @Override public void onSkipToPrevious() { emitCommand("prev"); }
+            /* Native queue: next/prev work with the WebView frozen — JS is
+               only asked when no preloaded neighbour exists. */
+            @Override public void onSkipToNext() {
+                if (player != null && player.hasNextMediaItem()) {
+                    player.seekToNextMediaItem();
+                } else {
+                    emitCommand("next");
+                }
+            }
+            @Override public void onSkipToPrevious() {
+                if (player != null && player.getCurrentMediaItemIndex() > 0) {
+                    player.seekToPreviousMediaItem();
+                } else {
+                    emitCommand("prev");
+                }
+            }
         });
         session.setActive(true);
 
@@ -164,9 +196,18 @@ public class MediaPlaybackService extends Service {
             long resumeMs = intent.getLongExtra("resumeMs", 0L);
             if (intent.getStringExtra("title") != null) title = intent.getStringExtra("title");
             if (intent.getStringExtra("artist") != null) artist = intent.getStringExtra("artist");
+            String videoId = intent.getStringExtra("videoId");
             startAsForeground();
-            nativeLoad(url, resumeMs);
+            nativeLoad(url, resumeMs, videoId);
             if (wakeLock != null && !wakeLock.isHeld()) wakeLock.acquire();
+            return START_STICKY;
+        }
+        if (ACTION_NATIVE_PRELOAD.equals(action)) {
+            String url = intent.getStringExtra("url");
+            String videoId = intent.getStringExtra("videoId");
+            String pTitle = intent.getStringExtra("title");
+            String pArtist = intent.getStringExtra("artist");
+            nativePreload(url, videoId, pTitle, pArtist);
             return START_STICKY;
         }
         if (ACTION_NATIVE_PLAY.equals(action)) {
@@ -275,6 +316,27 @@ public class MediaPlaybackService extends Service {
                 else if (state == Player.STATE_BUFFERING) emitAudioState("buffering");
             }
 
+            @Override public void onMediaItemTransition(androidx.media3.common.MediaItem mediaItem, int reason) {
+                /* Auto-advance into the preloaded next track — announce the
+                   new videoId so the web layer syncs its queue cursor when it
+                   wakes up (and instantly if the WebView is alive). */
+                String videoId = mediaItem == null ? null : mediaItem.mediaId;
+                Log.d(TAG, "onMediaItemTransition reason=" + reason + " videoId=" + videoId);
+                TrackMeta meta = videoId == null ? null : metaByVideoId.get(videoId);
+                if (meta != null) {
+                    title = meta.title;
+                    artist = meta.artist;
+                }
+                playing = "true";
+                updateSession();
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NO********ION_SERVICE);
+                if (nm != null) nm.notify(NO********ION_ID, buildNotification());
+                if (videoId != null && !videoId.isEmpty()) {
+                    emitAudioTrack(videoId, title, artist);
+                }
+                setProgressTicking(true);
+            }
+
             @Override public void onPlayerError(PlaybackException error) {
                 String msg = error.getMessage() == null ? "native playback error" : error.getMessage();
                 Log.e(TAG, "onPlayerError: " + msg, error);
@@ -284,38 +346,116 @@ public class MediaPlaybackService extends Service {
         });
     }
 
+    /*
+     * ExoPlayer MUST be created and accessed from one thread. Capacitor
+     * plugin methods run on a bridge background thread while service intents
+     * arrive on the main thread — a plugin-thread nativeLoad followed by a
+     * main-thread tick throws "Player is accessed on the wrong thread" and
+     * kills playback silently. EVERY player operation therefore hops to the
+     * main handler first.
+     */
+    private void runOnMain(Runnable r) {
+        if (Looper.myLooper() == mainHandler.getLooper()) r.run();
+        else mainHandler.post(r);
+    }
+
     /** Hand a direct stream URL to the service's own ExoPlayer. */
     public void nativeLoad(String url, long resumeMs) {
+        nativeLoad(url, resumeMs, null);
+    }
+
+    public void nativeLoad(String url, long resumeMs, String videoId) {
         if (url == null || url.isEmpty()) return;
-        ensurePlayer();
-        Log.d(TAG, "nativeLoad resume=" + resumeMs + " url=" + url);
-        player.setMediaItem(MediaItem.fromUri(Uri.parse(url)), Math.max(0L, resumeMs));
-        player.prepare();
-        applyRate();
-        player.setPlayWhenReady(true);
-        playing = "true";
+        final String fTitle = title;
+        final String fArtist = artist;
+        runOnMain(() -> {
+            ensurePlayer();
+            Log.d(TAG, "nativeLoad resume=" + resumeMs + " videoId=" + videoId + " url=" + url);
+            androidx.media3.common.MediaItem item = MediaItem.fromUri(Uri.parse(url));
+            if (videoId != null && !videoId.isEmpty()) {
+                item = item.buildUpon().setMediaId(videoId).build();
+                metaByVideoId.put(videoId, new TrackMeta(fTitle, fArtist));
+            }
+            player.setMediaItem(item, Math.max(0L, resumeMs));
+            player.prepare();
+            applyRate();
+            player.setPlayWhenReady(true);
+            playing = "true";
+        });
+    }
+
+    /**
+     * Queue the NEXT track's resolved stream URL natively. ExoPlayer then
+     * transitions to it automatically when the current item ends — gapless
+     * in the foreground, and background-continuous when the WebView is
+     * frozen. The playlist is capped at 2 items (current + next).
+     */
+    public void nativePreload(String url, String videoId, String preloadTitle, String preloadArtist) {
+        if (url == null || url.isEmpty() || videoId == null || videoId.isEmpty()) return;
+        metaByVideoId.put(videoId, new TrackMeta(preloadTitle, preloadArtist));
+        androidx.media3.common.MediaItem item = MediaItem.fromUri(Uri.parse(url))
+            .buildUpon().setMediaId(videoId).build();
+        runOnMain(() -> {
+            if (player == null) return;
+            int count = player.getMediaItemCount();
+            if (count == 0) return; /* nothing playing — ignore */
+            if (count == 1) {
+                player.addMediaItem(item);
+            } else {
+                player.removeMediaItem(1);
+                player.addMediaItem(item);
+            }
+            Log.d(TAG, "nativePreload videoId=" + videoId);
+        });
+    }
+
+    /** Web layer woke up — publish authoritative native state for re-sync. */
+    public void requestSync() {
+        runOnMain(() -> {
+            if (player == null) return;
+            androidx.media3.common.MediaItem cur = player.getCurrentMediaItem();
+            String videoId = cur == null ? "" : cur.mediaId;
+            Emitter e = emitter;
+            if (e == null) return;
+            String safeId = videoId.replace("\\", "\\\\").replace("\"", "\\\"");
+            String safeTitle = title.replace("\\", "\\\\").replace("\"", "\\\"");
+            String safeArtist = artist.replace("\\", "\\\\").replace("\"", "\\\"");
+            e.emit("{\"kind\":\"audio\",\"state\":\"sync\",\"videoId\":\"" + safeId
+                + "\",\"title\":\"" + safeTitle
+                + "\",\"artist\":\"" + safeArtist
+                + "\",\"playing\":" + player.isPlaying()
+                + ",\"positionMs\":" + nativePosition()
+                + ",\"durationMs\":" + nativeDuration() + "}");
+        });
+    }
+
+    public static void requestSyncInstance() {
+        MediaPlaybackService svc = instance;
+        if (svc != null) svc.requestSync();
     }
 
     private void applyRate() {
-        if (player != null && (rateSpeed != 1.0f || ratePitch != 1.0f)) {
-            player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(rateSpeed, ratePitch));
-        }
+        runOnMain(() -> {
+            if (player != null && (rateSpeed != 1.0f || ratePitch != 1.0f)) {
+                player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(rateSpeed, ratePitch));
+            }
+        });
     }
 
     public void nativePlay() {
-        if (player != null) player.play();
+        runOnMain(() -> { if (player != null) player.play(); });
     }
 
     public void nativePause() {
-        if (player != null) player.pause();
+        runOnMain(() -> { if (player != null) player.pause(); });
     }
 
     public void nativeSeek(long positionMs) {
-        if (player != null) player.seekTo(Math.max(0L, positionMs));
+        runOnMain(() -> { if (player != null) player.seekTo(Math.max(0L, positionMs)); });
     }
 
     public void nativeSetVolume(float volume) {
-        if (player != null) player.setVolume(Math.max(0f, Math.min(1f, volume)));
+        runOnMain(() -> { if (player != null) player.setVolume(Math.max(0f, Math.min(1f, volume))); });
     }
 
     /** Playback speed (and pitch, for slowed/sped-up character). */
@@ -328,10 +468,13 @@ public class MediaPlaybackService extends Service {
 
     /** Full stop: drop the stream and let the process idle (wake lock released by onDestroy caller). */
     public void nativeStop() {
-        if (player != null) {
-            player.stop();
-            player.clearMediaItems();
-        }
+        runOnMain(() -> {
+            if (player != null) {
+                player.stop();
+                player.clearMediaItems();
+            }
+        });
+        metaByVideoId.clear();
         setProgressTicking(false);
     }
 
@@ -365,6 +508,19 @@ public class MediaPlaybackService extends Service {
             + "\",\"positionMs\":" + nativePosition()
             + ",\"durationMs\":" + nativeDuration()
             + ",\"message\":\"" + safe + "\"}");
+    }
+
+    /** Announce a native auto-advance: the playing videoId changed. */
+    private void emitAudioTrack(String videoId, String trackTitle, String trackArtist) {
+        Emitter e = emitter;
+        if (e == null) return;
+        String safeId = videoId.replace("\\", "\\\\").replace("\"", "\\\"");
+        String safeTitle = trackTitle.replace("\\", "\\\\").replace("\"", "\\\"");
+        String safeArtist = trackArtist.replace("\\", "\\\\").replace("\"", "\\\"");
+        e.emit("{\"kind\":\"audio\",\"state\":\"track\",\"videoId\":\"" + safeId
+            + "\",\"title\":\"" + safeTitle
+            + "\",\"artist\":\"" + safeArtist
+            + "\",\"positionMs\":0,\"durationMs\":" + nativeDuration() + "}");
     }
 
     /* 500ms position ticker while the native sink is playing. */

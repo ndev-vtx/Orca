@@ -18,7 +18,10 @@ import { create } from "zustand";
 import { api } from "../services/api";
 import { Capacitor } from "@capacitor/core";
 import { audioEngine, type EngineEvent } from "../services/audioEngine";
-import { isNativeAudioAvailable } from "../services/nativeAudio";
+import {
+  isNativeAudioAvailable,
+  nativeAudioPreload,
+} from "../services/nativeAudio";
 import {
   resolveFromBrowser,
   dropCachedStream,
@@ -408,6 +411,56 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
   }
 
   /*
+   * NATIVE next-track preload (APK): while the current track plays, resolve
+   * the upcoming queue track's stream and hand it to the foreground service
+   * as a second ExoPlayer playlist item. ExoPlayer then advances by itself
+   * when the current track ends — gapless in the foreground, and continuing
+   * in the background even when Android freezes the WebView (the old flow
+   * needed WebView JS to start the next track, which is why music stopped
+   * after one song on lock screen). Skipped when the queue outcome must be
+   * decided by the web layer (repeat-one, end-of-track sleep timer, live
+   * radio expansion) — those fire STATE_ENDED instead and JS takes over.
+   */
+  let nativePreloadBusy = false;
+  function preloadNativeNext(): void {
+    if (!isNativeAudioAvailable() || nativePreloadBusy) return;
+    const st = get();
+    if (!st.current) return;
+    if (st.repeat === "one") return;
+    if (st.sleepTimer && st.sleepTimer.mode === "track") return;
+    const forId = st.current.videoId;
+    let nextIndex = st.cursor + 1;
+    if (st.shuffle) {
+      const candidates: number[] = [];
+      for (let i = st.cursor + 1; i < st.queue.length; i += 1) {
+        if (!isDead(st.queue[i].videoId)) candidates.push(i);
+      }
+      if (candidates.length > 0) {
+        nextIndex = candidates[Math.floor(Math.random() * candidates.length)];
+      }
+    }
+    if (nextIndex >= st.queue.length && st.repeat === "all" && st.queue.length > 0) {
+      nextIndex = st.queue.findIndex((t) => !isDead(t.videoId));
+    }
+    const upcoming = nextIndex >= 0 ? st.queue[nextIndex] : undefined;
+    if (!upcoming || isDead(upcoming.videoId)) return;
+    nativePreloadBusy = true;
+    void (async () => {
+      const remote =
+        peekCachedStream(upcoming.videoId) ??
+        (await resolveFromBrowser(upcoming.videoId).catch(() => null));
+      nativePreloadBusy = false;
+      if (!remote || loadedId !== forId) return;
+      nativeAudioPreload(
+        remote.url,
+        upcoming.videoId,
+        upcoming.title,
+        resolveArtist(upcoming),
+      );
+    })();
+  }
+
+  /*
    * Next-track warm-up: once the current track is actually playing, quietly
    * fetch the upcoming queue track's rich metadata (title/artist/art/album)
    * into the session cache. Deliberately delayed so it never competes with
@@ -452,7 +505,7 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
           })
           .catch(() => undefined);
       }
-    }, 4000);
+    }, 1500);
   }
 
   function updateMediaSession(song: SongDto): void {
@@ -521,6 +574,7 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
         if (st.current) reportHistory(st.current, st.context);
         maybeIosBackgroundHint();
         prefetchNextMetadata();
+        preloadNativeNext();
         nativeMediaUpdate(st.current, true);
         if ("mediaSession" in navigator) {
           navigator.mediaSession.playbackState = "playing";
@@ -543,6 +597,44 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
         errorStreak = 0;
         set({ loading: false });
         break;
+      case "adopt": {
+        /* Native auto-advance / wake-up resync: ExoPlayer moved to the
+           preloaded next track while the WebView was frozen (or the app was
+           restarted with the service still playing). Adopt that track as
+           current WITHOUT re-loading it — audio is already flowing. */
+        const vid = event.videoId;
+        if (!vid || loadedId === vid) break;
+        const st = get();
+        const qi = st.queue.findIndex((t) => t.videoId === vid);
+        const adoptedSong: SongDto | null =
+          (qi >= 0 ? st.queue[qi] : null) ??
+          lookupSong(vid) ??
+          (event.title
+            ? ({ videoId: vid, title: event.title, artist: event.artist ?? "" } as SongDto)
+            : null);
+        if (!adoptedSong) break;
+        loadedId = vid;
+        switching = false;
+        errorStreak = 0;
+        historyReportedId = null;
+        rememberSong(adoptedSong);
+        set({
+          current: adoptedSong,
+          cursor: qi >= 0 ? qi : st.cursor,
+          playing: true,
+          loading: false,
+          positionMs: 0,
+          durationMs: 0,
+          lastError: "",
+        });
+        updateMediaSession(adoptedSong);
+        reportHistory(adoptedSong, st.context);
+        if (get().lyricsOpen) void get().ensureLyrics();
+        scheduleSessionSave();
+        expandRadio(adoptedSong);
+        preloadNativeNext();
+        break;
+      }
       case "ended": {
         if (!event.sourceId || loadedId !== event.sourceId) break;
         /* Sleep timer "end of track": stop here instead of advancing. */

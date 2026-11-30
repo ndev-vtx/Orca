@@ -52,10 +52,11 @@ export const RESUME_POSITION_MS = 3000;
 const SEEK_CONFIRM_MS = 1500;
 const SEEK_TOLERANCE_MS = 600;
 /* How long the native (ExoPlayer) sink may take to actually start sounding
- * before the IFrame sink takes over for the current track. Slightly generous:
- * a native stream is the ONLY one that survives screen lock, so a few extra
- * seconds of resolve wait beats losing background playback. */
-const NATIVE_FUSE_MS = 10000;
+ * before the IFrame sink takes over for the current track. A native stream
+ * is the ONLY one that survives screen lock, but waiting too long is its own
+ * failure: mirrors that answer inside the fuse keep playback native, dead
+ * mirrors fall through fast. 7s bounds the whole resolve race. */
+const NATIVE_FUSE_MS = 7000;
 
 /*
  * iOS Safari frequently refuses to start (and to seek inside) media that
@@ -73,7 +74,11 @@ export type EngineEvent =
   | { type: "paused" }
   | { type: "opened" }
   | { type: "ended"; sourceId: string | null }
-  | { type: "error"; sourceId: string | null; message: string; signedUrlDead: boolean; atMs: number };
+  | { type: "error"; sourceId: string | null; message: string; signedUrlDead: boolean; atMs: number }
+  /* Native auto-advance / wake-up resync: ExoPlayer moved to another track
+     of its preloaded queue (or kept playing while the WebView was frozen).
+     The store adopts the videoId as the current track without re-loading. */
+  | { type: "adopt"; videoId: string; title?: string; artist?: string };
 
 const SIGNED_URL_403 = /403|forbidden|denied/i;
 const SIGNED_URL_410 = /410|gone|expired/i;
@@ -259,6 +264,35 @@ export class AudioEngine {
       if (this.sink !== "native") return;
       this.nativePosMs = event.positionMs;
       this.nativeDurMs = event.durationMs;
+      /* Native auto-advance (preloaded queue) or wake-up resync: ExoPlayer
+         is on a different track than the web layer believes. Adopt it —
+         reset per-track state and let the store move its cursor — instead
+         of letting stale progress corrupt the UI. */
+      const eventVideoId = event.videoId;
+      if (
+        (event.state === "track" || event.state === "sync") &&
+        eventVideoId &&
+        eventVideoId !== this.sourceId &&
+        /* A sync arriving before any web-side load means the service survived
+           an app restart still playing — adopt it too (it carries the real
+           position/metadata). Plain "track" events require an active sink. */
+        (event.state === "sync" || this.sourceId !== null)
+      ) {
+        this.sourceId = eventVideoId;
+        this.nativePlaying = event.playing ?? false;
+        this.nativePosMs = event.positionMs;
+        this.nativeDurMs = event.durationMs;
+        this.lastPosMs = -1;
+        this.lastDurMs = -1;
+        this.pendingSeekMs = null;
+        this.pendingResumeMs = null;
+        this.emit({ type: "adopt", videoId: eventVideoId, title: event.title, artist: event.artist });
+        if (event.state === "sync") {
+          this.emit({ type: "progress", positionMs: event.positionMs, durationMs: event.durationMs });
+          this.emit(event.playing ? { type: "playing" } : { type: "paused" });
+        }
+        return;
+      }
       switch (event.state) {
         case "progress": {
           /* 500ms position ticks from the service's progressTick runnable —
@@ -880,7 +914,7 @@ export class AudioEngine {
         if (settled) return;
         settled = true;
         this.clearNativeFuse();
-        nativeAudioLoad(url, resumeAtMs);
+        nativeAudioLoad(url, resumeAtMs, videoId);
         /* Re-apply the persisted speed/pitch — ExoPlayer may reset playback
            parameters when a new media item is prepared. */
         nativeAudioRate(this.ytRate, this.pitchShifted ? this.ytRate : 1.0);
@@ -936,7 +970,7 @@ export class AudioEngine {
           });
       };
       if (isProductionBackend()) {
-        this.nativeBackendTimer = window.setTimeout(backendResolve, 2500);
+        this.nativeBackendTimer = window.setTimeout(backendResolve, 1800);
       } else {
         backendResolve();
       }
@@ -1004,7 +1038,7 @@ export class AudioEngine {
       this.generation += 1;
       if (this.yt && this.ytReady) this.yt.stopVideo();
       this.armWatchdog();
-      nativeAudioLoad(url, resumeAtMs);
+      nativeAudioLoad(url, resumeAtMs, sourceId);
       nativeAudioRate(this.ytRate, this.pitchShifted ? this.ytRate : 1.0);
       return;
     }

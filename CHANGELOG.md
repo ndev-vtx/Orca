@@ -3,6 +3,24 @@
 All notable changes to **Orca** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project adheres to semantic versioning.
 
+## [1.9.0]
+
+### Fixed
+- **APK background music (the real root cause):** the queue could only advance from WebView JavaScript — when Android froze the background page, the current track finished and nothing ever started the next one, so playback "stopped in the background". The foreground service's ExoPlayer now owns continuation:
+  - the web layer **preloads the next track's resolved stream into the service** (`nativePreload`) as a second ExoPlayer playlist item;
+  - ExoPlayer **auto-advances natively** (zero WebView involvement) — gapless in the foreground, background-continuous when the screen is locked;
+  - lock-screen **next/prev** now work natively when a preloaded neighbour exists instead of round-tripping through (possibly frozen) JS;
+  - **wake-up resync:** on returning to the app the service publishes authoritative state (`sync` event with videoId/position/playing) and the web layer adopts the track ExoPlayer is actually on (`adopt` event);
+  - **thread-safety hardening:** every ExoPlayer operation now hops to the main thread — plugin methods run on a Capacitor background thread and mixed-thread access throws "Player is accessed on the wrong thread" (a real source of silent native failures).
+- **Slow track loading:** Piped and Invidious instances now race in ONE combined parallel round (previously Invidious only started after ALL Piped instances failed, adding up to 4.5s); per-request timeouts tightened (3.5s), stagger 100ms; the delayed backend resolver fires at 1.8s (was 2.5s) and the native fuse is 7s (was 10s); next-track metadata+stream prefetch starts at 1.5s (was 4s).
+
+### Added
+- **Follow Artist** button on the Artist page (saved locally per device — the backend has no account-scoped artist store; labelled honestly in the tooltip).
+- **Drag & drop tracks to playlists:** track rows are draggable; drop one onto a sidebar playlist row to add it (with accent highlight + confirmation toast).
+
+### Verified
+- `npx tsc -b && npm run build` clean (383.40 kB bundle); jsdom boot simulation: React mounts, zero errors; backend `pytest` 102 passing; `node --check desktop/main.js` OK; Java brace/paren balance verified (full compile in CI).
+
 ## [1.8.1]
 
 ### Fixed

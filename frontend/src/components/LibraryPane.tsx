@@ -7,7 +7,8 @@ import {
   selectPlaylistRows,
   useLibraryStore,
 } from "../state/libraryStore";
-import type { LibraryFilter } from "../types";
+import type { LibraryFilter, SongDto } from "../types";
+import { usePlayerStore } from "../state/player";
 import { FolderIcon, HeartIcon, PinIcon, PlusIcon, SearchIcon, TrashIcon } from "./Icons";
 import { MusicTile } from "./Shared";
 import PlaylistModal from "./PlaylistModal";
@@ -41,14 +42,37 @@ function PlaylistRow({
   collapsed,
   onOpen,
   onDelete,
+  onDropTrack,
 }: {
   p: { id: number; name: string; trackCount: number; pinned?: boolean };
   collapsed: boolean;
   onOpen: () => void;
   onDelete: () => void;
+  onDropTrack: (playlistId: number, raw: string) => void;
 }) {
+  /* Drag & drop target: a track row dragged from any track list can be
+     dropped here to add it to this playlist. */
+  const [dropHot, setDropHot] = useState(false);
   return (
-    <button className="libpane__row" onClick={onOpen} title={p.name}>
+    <button
+      className={`libpane__row${dropHot ? " libpane__row--drop" : ""}`}
+      onClick={onOpen}
+      title={p.name}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("application/x-orca-track")) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+          setDropHot(true);
+        }
+      }}
+      onDragLeave={() => setDropHot(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDropHot(false);
+        const raw = e.dataTransfer.getData("application/x-orca-track");
+        if (raw) onDropTrack(p.id, raw);
+      }}
+    >
       <MusicTile seed={p.name} />
       {!collapsed && (
         <>
@@ -104,6 +128,22 @@ export default function LibraryPane() {
   const artists = useMemo(() => selectArtistEntries(store), [store]);
   const albumRows = useMemo(() => selectAlbumRows(store), [store]);
   const playlists = useMemo(() => selectPlaylistRows(store), [store]);
+
+  /* Drop a dragged track row onto a playlist row → add it to the playlist. */
+  const handleDropTrack = (playlistId: number, raw: string): void => {
+    try {
+      const song = JSON.parse(raw) as SongDto;
+      if (!song || !song.videoId) return;
+      void store
+        .addTracksToPlaylist(playlistId, [song])
+        .then((added) => {
+          if (added > 0) usePlayerStore.getState().notify(`Added to ${playlists.find((p) => p.id === playlistId)?.name ?? "playlist"}`);
+        })
+        .catch(() => usePlayerStore.getState().notify("Could not add to playlist"));
+    } catch {
+      /* malformed drop payload */
+    }
+  };
 
   const showTracks = libraryFilter === "all" || libraryFilter === "albums";
   const showPlaylists = libraryFilter === "all" || libraryFilter === "playlists";
@@ -179,6 +219,7 @@ export default function LibraryPane() {
                     collapsed={store.sidebarCollapsed}
                     onOpen={() => navigate(`/playlist/${p.id}`)}
                     onDelete={() => void deletePlaylist(p.id)}
+                    onDropTrack={handleDropTrack}
                   />
                 </div>
               );
