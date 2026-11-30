@@ -3,6 +3,15 @@
 All notable changes to **Orca** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project adheres to semantic versioning.
 
+## [1.8.1]
+
+### Fixed
+- **Critical — black screen on startup (Android APK + Windows `.exe` + Web):** two `useState` hook calls were accidentally inserted at module top-level in `SettingsPage.tsx` (between import statements). TypeScript compiled it, but at runtime React's hook dispatcher is null during module evaluation, so the bundle crashed with `TypeError: Cannot read properties of null (reading 'useState')` before React ever mounted — every platform opened to a fully black screen. The hooks were moved into the `SettingsPage` component body.
+- **Boot-crash safety net (`frontend/src/main.tsx`):** if any startup error or unhandled rejection fires before React mounts, a visible error screen (theme-matched, with the stack trace and a Reload button) is rendered instead of a silent black screen; the `createRoot().render()` call is also wrapped in try/catch.
+
+### Verified
+- `npx tsc -b && npm run build` clean; jsdom boot simulation confirms React mounts (root children: 1); backend `pytest` 102 passing; `node --check desktop/main.js` OK.
+
 ## [1.8.0]
 
 ### Performance

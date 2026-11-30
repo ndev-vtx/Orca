@@ -1,8 +1,4 @@
 import { useEffect, useState } from "react";
-  const [privateSession, setPrivateSessionState] = useState(
-    usePlayerStore.getState().privateSession,
-  );
-  const [quality, setQualityState] = useState<StreamQuality>(getStreamQuality());
 import { useNavigate } from "react-router-dom";
 import { Capacitor } from "@capacitor/core";
 import { api } from "../services/api";
@@ -96,11 +92,15 @@ function readBillboardPref(): BillboardPref {
 }
 
 /* Displayed even before /api/health answers, so the version is never blank. */
-const APP_VERSION = "1.8.0";
+const APP_VERSION = "1.8.1";
 
 export default function SettingsPage() {
   const [pref, setPref] = useState<BillboardPref>(readBillboardPref);
   const [version, setVersion] = useState("");
+  const [privateSession, setPrivateSessionState] = useState(
+    usePlayerStore.getState().privateSession,
+  );
+  const [quality, setQualityState] = useState<StreamQuality>(getStreamQuality());
   const navigate = useNavigate();
   const offlineBytes = useOfflineStore((s) => s.bytes);
   const offlineCount = useOfflineStore((s) => s.downloaded.size);
