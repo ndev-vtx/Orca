@@ -399,13 +399,24 @@ public class MediaPlaybackService extends Service {
             if (player == null) return;
             int count = player.getMediaItemCount();
             if (count == 0) return; /* nothing playing — ignore */
-            if (count == 1) {
-                player.addMediaItem(item);
-            } else {
-                player.removeMediaItem(1);
-                player.addMediaItem(item);
+            /* Queue DEPTH 4 (current + up to 3 preloaded): ExoPlayer advances
+               natively through several tracks with ZERO WebView involvement —
+               this is what keeps music alive once Android throttles/freezes
+               background JS (the "worked at first, died later" lifecycle).
+               Dedupe pending items by videoId, evict the oldest pending. */
+            for (int i = 1; i < count; i++) {
+                if (videoId.equals(player.getMediaItemAt(i).mediaId)) {
+                    player.removeMediaItem(i);
+                    count -= 1;
+                    i -= 1;
+                }
             }
-            Log.d(TAG, "nativePreload videoId=" + videoId);
+            if (count >= 4) {
+                player.removeMediaItem(1);
+                count -= 1;
+            }
+            player.addMediaItem(item);
+            Log.d(TAG, "nativePreload videoId=" + videoId + " depth=" + (count));
         });
     }
 

@@ -3,6 +3,16 @@
 All notable changes to **Orca** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project adheres to semantic versioning.
 
+## [1.9.3]
+
+### Fixed
+- **Lifecycle leak behind "works at first, breaks later":** background playback depended on WebView JS for every continuation after the first preloaded track — Android throttles/freezes background JS after minutes, so the queue died mid-session and stop/pause/loads (all JS) died with it. The native ExoPlayer queue now holds **current + 3 preloaded tracks** and advances through all of them with zero JS; the web layer re-tops the queue on every play/adopt while alive.
+- **Service surviving task removal:** `android:stopWithTask="false"` on MediaPlaybackService — swiping the app away no longer risks the OEM killing the foreground service (WakeLock/MediaSession now outlive the task like Spotify).
+- **Stream-cache growth:** `streamCache` now prunes its oldest entries past 200 (stale proxy URLs also caused retry churn = extra load delay).
+
+### Verified
+- `npx tsc -b && npm run build` clean; backend `pytest` 102 passing; Java brace balance OK.
+
 ## [1.9.2]
 
 ### Fixed

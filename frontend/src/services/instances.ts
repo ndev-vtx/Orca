@@ -182,7 +182,15 @@ export async function resolveFromBrowser(videoId: string): Promise<RemoteStream 
     }),
   ]).catch(() => null);
 
-  if (raced) streamCache.set(videoId, { ...raced, at: Date.now() });
+  if (raced) {
+    /* Prune: the cache is only consulted on access otherwise, so a long
+       session would grow it (and stale proxy URLs cause retry churn). */
+    if (streamCache.size > 200) {
+      const oldest = [...streamCache.entries()].sort((a, b) => a[1].at - b[1].at);
+      for (const [k] of oldest.slice(0, 50)) streamCache.delete(k);
+    }
+    streamCache.set(videoId, { ...raced, at: Date.now() });
+  }
   return raced;
 }
 
