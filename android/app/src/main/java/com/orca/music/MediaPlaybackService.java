@@ -329,8 +329,8 @@ public class MediaPlaybackService extends Service {
                 }
                 playing = "true";
                 updateSession();
-                NotificationManager nm = (NotificationManager) getSystemService(Context.NO********ION_SERVICE);
-                if (nm != null) nm.notify(NO********ION_ID, buildNotification());
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.notify(NOTIFICATION_ID, buildNotification());
                 if (videoId != null && !videoId.isEmpty()) {
                     emitAudioTrack(videoId, title, artist);
                 }
