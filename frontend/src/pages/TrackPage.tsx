@@ -17,6 +17,7 @@ import { getLyrics, putLyrics } from "../state/lyricsCache";
 import { useLibraryStore } from "../state/libraryStore";
 import { useUiStore } from "../state/uiStore";
 import { lookupSong, rememberSong } from "../state/trackCache";
+import { warmStream } from "../services/instances";
 import { useOfflineStore } from "../state/offlineStore";
 import { DownloadIcon } from "../components/Icons";
 import { isArtistMissing, resolveArtist } from "../utils/artist";
@@ -510,6 +511,9 @@ export function TrackRow({
       }}
       onTouchStart={onRowTouchStart}
       onTouchMove={onRowTouchMove}
+      /* Hover-warm the stream so clicking starts playback with the resolve
+         already done (cache-checked; no-op on touch devices). */
+      onPointerEnter={() => warmStream(track.videoId)}
       /* Drag & drop: drop the row onto a sidebar playlist to add it. */
       draggable
       onDragStart={(e) => {

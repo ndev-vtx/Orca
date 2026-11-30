@@ -1023,6 +1023,17 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
         audioEngine.pause();
         return;
       }
+      /*
+       * Pausing while a load is still hanging: react IMMEDIATELY — clear the
+       * loading state and record the pause intent so the in-flight resolver
+       * parks its stream (engine.pausedDuringLoad) instead of blasting sound
+       * out when it eventually answers. The next toggle resumes via playCurrent.
+       */
+      if (state.loading) {
+        audioEngine.pause();
+        set({ playing: false, loading: false });
+        return;
+      }
       if (state.current && loadedId === state.current.videoId) {
         audioEngine.playCurrent();
         return;

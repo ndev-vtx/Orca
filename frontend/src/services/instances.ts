@@ -166,7 +166,7 @@ export async function resolveFromBrowser(videoId: string): Promise<RemoteStream 
      testers kept hitting. */
   const raced = await Promise.any([
     ...PIPED_APIS.map(async (base, i) => {
-      await new Promise((r) => setTimeout(r, i * 100));
+      await new Promise((r) => setTimeout(r, i * 60));
       const res = await fetch(`${base}/streams/${videoId}`, { signal: await withTimeout(3500) });
       if (!res.ok) throw new Error("bad status");
       const data = (await res.json()) as { audioStreams?: unknown[] };
@@ -175,7 +175,7 @@ export async function resolveFromBrowser(videoId: string): Promise<RemoteStream 
       return { url: best.url, via: `piped (${host(base)})` };
     }),
     ...INVIDIOUS.map(async (base, i) => {
-      await new Promise((r) => setTimeout(r, 100 + i * 100));
+      await new Promise((r) => setTimeout(r, 60 + i * 60));
       const url = `${base}/latest_version?id=${videoId}&itag=140&local=true`;
       if (!(await streamFetchable(url, true))) throw new Error("unfetchable");
       return { url, via: `invidious (${host(base)})` };
@@ -184,4 +184,20 @@ export async function resolveFromBrowser(videoId: string): Promise<RemoteStream 
 
   if (raced) streamCache.set(videoId, { ...raced, at: Date.now() });
   return raced;
+}
+
+/*
+ * Fire-and-forget stream warm-up for a videoId the user is ABOUT to play
+ * (row hover / pre-pick). Cache-checked, never throws, never races with an
+ * in-flight resolve for the same id. Turns "click → resolve → buffer" into
+ * "click → buffer" on desktop.
+ */
+const warming = new Set<string>();
+export function warmStream(videoId: string): void {
+  if (!videoId || warming.has(videoId)) return;
+  if (peekCachedStream(videoId)) return;
+  warming.add(videoId);
+  void resolveFromBrowser(videoId)
+    .catch(() => undefined)
+    .finally(() => warming.delete(videoId));
 }

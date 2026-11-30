@@ -3,6 +3,19 @@
 All notable changes to **Orca** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project adheres to semantic versioning.
 
+## [1.9.1]
+
+### Fixed
+- **Stop/pause now wins over in-flight loads (the "stuck loading" bug):** `audioEngine.stop()` never invalidated its load generation, so a slow YouTube bootstrap or native stream resolver that answered AFTER the user stopped still proceeded to load and sound. `stop()` now bumps the load token FIRST — every in-flight callback compares tokens and dies on the spot; all timers evicted, all sinks silenced, all parked state cleared. Stop never waits for a slow request.
+- **Pausing during a hanging load** no longer leaves the UI spinning: the store reacts immediately (loading cleared, pause intent recorded), and the resolver's stream is PARKED instead of blasting out when it eventually answers — the next play press loads the parked stream.
+- Late native/YouTube error events after a stop are dropped (sink state is fully reset).
+
+### Improved
+- **Track startup:** Piped + Invidious instances race in one combined round with a tighter 60ms stagger; hover-warm pre-resolves the stream of any track row the pointer touches (cache-checked, fire-and-forget), turning click → resolve → buffer into click → buffer on desktop.
+
+### Verified
+- `npx tsc -b && npm run build` clean; jsdom boot simulation: React mounts, zero errors; backend `pytest` 102 passing; Java untouched apart from versionName (compiled clean in CI).
+
 ## [1.9.0]
 
 ### Fixed

@@ -207,6 +207,14 @@ export class AudioEngine {
   private nativeFuse: number | null = null;
   /* Delayed backend resolver timer for the native race (see loadTrack). */
   private nativeBackendTimer: number | null = null;
+  /*
+   * Stop/pause-during-load handling: a resolver that answers AFTER the user
+   * paused or stopped must never start sound. A load issued while the user
+   * has explicitly paused is parked here and only handed to ExoPlayer when
+   * the user presses play again (playCurrent). Cleared by stop().
+   */
+  private pausedDuringLoad = false;
+  private pendingNativeUrl: { url: string; resumeAtMs: number } | null = null;
 
   private yt: YtPlayer | null = null;
   private ytReady = false;
@@ -900,6 +908,8 @@ export class AudioEngine {
       this.nativePosMs = 0;
       this.nativeDurMs = 0;
       this.nativePlaying = false;
+      this.pausedDuringLoad = false;
+      this.pendingNativeUrl = null;
       if (this.yt && this.ytReady) this.yt.stopVideo();
       this.clearNativeFuse();
       this.clearStallTimer();
@@ -914,6 +924,12 @@ export class AudioEngine {
         if (settled) return;
         settled = true;
         this.clearNativeFuse();
+        /* The user paused/stopped while resolution was in flight — park the
+           stream instead of blasting sound out against their intent. */
+        if (this.pausedDuringLoad) {
+          this.pendingNativeUrl = { url, resumeAtMs };
+          return;
+        }
         nativeAudioLoad(url, resumeAtMs, videoId);
         /* Re-apply the persisted speed/pitch — ExoPlayer may reset playback
            parameters when a new media item is prepared. */
@@ -1026,6 +1042,9 @@ export class AudioEngine {
       this.nativePosMs = 0;
       this.nativeDurMs = 0;
       this.nativePlaying = false;
+      /* An explicit URL load is always a play intent — never park it. */
+      this.pausedDuringLoad = false;
+      this.pendingNativeUrl = null;
       this.playingReported = false;
       this.ytOpened = false;
       this.lastPosMs = -1;
@@ -1106,7 +1125,17 @@ export class AudioEngine {
 
   playCurrent(): void {
     this.userWantsPlayback = true;
+    this.pausedDuringLoad = false;
     if (this.sink === "native") {
+      /* A stream resolved while the user had paused is parked — load it on
+         this explicit play press instead of remaining silent forever. */
+      const parked = this.pendingNativeUrl;
+      if (parked && this.sourceId !== null) {
+        this.pendingNativeUrl = null;
+        nativeAudioLoad(parked.url, parked.resumeAtMs, this.sourceId);
+        nativeAudioRate(this.ytRate, this.pitchShifted ? this.ytRate : 1.0);
+        return;
+      }
       nativeAudioPlay();
       return;
     }
@@ -1140,6 +1169,7 @@ export class AudioEngine {
 
   pause(): void {
     this.userWantsPlayback = false;
+    this.pausedDuringLoad = true;
     /*
      * Also cancel a still-pending play intent: the user asked for playback
      * while the player was loading, then changed their mind before the
@@ -1157,15 +1187,32 @@ export class AudioEngine {
     this.el.pause();
   }
 
+  /*
+   * HARD stop — the user wants silence NOW. Bumping loadToken/generation
+   * FIRST invalidates every in-flight async callback (YouTube bootstrap,
+   * native resolver race, backend resolve): a slow request that answers
+   * after stop() is dropped on the spot instead of loading and sounding
+   * anyway. All timers are evicted, all sinks silenced, all parked state
+   * cleared. Stop never waits for anything.
+   */
   stop(): void {
+    this.loadToken += 1;
+    this.generation += 1;
     this.evictWatchdog();
     this.clearStallTimer();
     this.evictProgressTimer();
     this.clearNativeFuse();
     this.userWantsPlayback = false;
+    this.wantPlay = false;
+    this.pausedDuringLoad = false;
+    this.pendingNativeUrl = null;
     this.pendingResumeMs = null;
     this.pendingSeekMs = null;
     this.nativePlaying = false;
+    this.nativePosMs = 0;
+    this.nativeDurMs = 0;
+    this.playingReported = false;
+    this.ytOpened = false;
     if (this.sink === "native") nativeAudioStop();
     if (this.yt && this.ytReady) this.yt.stopVideo();
     this.el.pause();
