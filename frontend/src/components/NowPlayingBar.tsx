@@ -278,7 +278,25 @@ export default function NowPlayingBar() {
           <span className="bar__title">
             {current ? current.title : "Nothing playing"}
           </span>
-          <span className="bar__sub">
+          <span
+            className="bar__sub"
+            role="link"
+            tabIndex={0}
+            style={{ cursor: "pointer" }}
+            title="Open artist"
+            onClick={(e) => {
+              e.stopPropagation();
+              const artist = current ? resolveArtist(current) : "";
+              if (artist && artist !== "Unknown artist") {
+                navigate(`/search?q=${encodeURIComponent(artist)}&filter=artists`);
+              } else {
+                navigate("/library");
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLElement).click();
+            }}
+          >
             {current ? resolveArtist(current) || "Unknown artist" : "Orca"}
           </span>
         </div>

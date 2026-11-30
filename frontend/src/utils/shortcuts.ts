@@ -8,6 +8,13 @@ import { usePlayerStore } from "../state/player";
 export function useKeyboardShortcuts(): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      /* Ctrl+K / Cmd+K: jump to search from anywhere (works while typing —
+         intentionally checked before the typing-field guard). */
+      if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K")) {
+        e.preventDefault();
+        focusSearch();
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       if (

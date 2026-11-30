@@ -1,4 +1,8 @@
 import { useEffect, useState } from "react";
+  const [privateSession, setPrivateSessionState] = useState(
+    usePlayerStore.getState().privateSession,
+  );
+  const [quality, setQualityState] = useState<StreamQuality>(getStreamQuality());
 import { useNavigate } from "react-router-dom";
 import { Capacitor } from "@capacitor/core";
 import { api } from "../services/api";
@@ -19,6 +23,7 @@ import {
 } from "../utils/theme";
 import type { BillboardChart, BillboardPref, BillboardRegion } from "../types";
 import { HUM_PROVIDERS } from "../services/humSearch";
+import { getStreamQuality, setStreamQuality, type StreamQuality } from "../services/instances";
 
 const BILLBOARD_KEY = "orca.billboard";
 
@@ -91,7 +96,7 @@ function readBillboardPref(): BillboardPref {
 }
 
 /* Displayed even before /api/health answers, so the version is never blank. */
-const APP_VERSION = "1.7.0";
+const APP_VERSION = "1.8.0";
 
 export default function SettingsPage() {
   const [pref, setPref] = useState<BillboardPref>(readBillboardPref);
@@ -283,6 +288,44 @@ export default function SettingsPage() {
         <ConnectSettings />
 
         <AmbientMixer />
+
+        <section className="settings__section">
+          <h2 className="settings__heading">Playback</h2>
+          <label className="settings__row">
+            <div>
+              Private session
+              <div className="settings__hint">Pause history, Recap and Daylist tracking while on.</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={privateSession}
+              onChange={(e) => {
+                setPrivateSessionState(e.target.checked);
+                usePlayerStore.getState().setPrivateSession(e.target.checked);
+              }}
+            />
+          </label>
+          <label className="settings__row">
+            <div>
+              Audio quality
+              <div className="settings__hint">
+                Data Saver is automatic on slow/mobile connections; Low prefers the smallest usable stream.
+              </div>
+            </div>
+            <select
+              value={quality}
+              onChange={(e) => {
+                const q = e.target.value as StreamQuality;
+                setQualityState(q);
+                setStreamQuality(q);
+              }}
+            >
+              <option value="low">Low (Data Saver)</option>
+              <option value="normal">Normal</option>
+              <option value="high">High</option>
+            </select>
+          </label>
+        </section>
 
         <section className="settings__section">
           <h2 className="settings__heading">Offline downloads</h2>

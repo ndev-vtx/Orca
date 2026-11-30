@@ -68,10 +68,22 @@ function pickPipedAudio(streams: unknown[]): { url: string; mime: string } | nul
       (s as { url: string }).url !== "",
   );
   if (!valid.length) return null;
+  const q = getStreamQuality();
   const rank = (s: { mimeType?: string; bitrate?: number }): { quality: number; bitrate: number } => {
     const mime = (s.mimeType ?? "").split(";")[0].trim().toLowerCase();
+    const bitrate = s.bitrate ?? 0;
+    /* low: smallest usable stream first (Data Saver); high: fatten the pipe;
+       normal: best mp4 as before. */
+    if (q === "low") {
+      const usable = bitrate >= 48000 ? 0 : 1;
+      return { quality: usable, bitrate: bitrate };
+    }
+    if (q === "high") {
+      const quality = mime === "audio/mp4" ? 0 : mime === "audio/webm" ? 2 : 1;
+      return { quality, bitrate: bitrate };
+    }
     const quality = mime === "audio/mp4" ? 0 : mime === "audio/webm" ? 2 : 1;
-    return { quality, bitrate: -(s.bitrate ?? 0) };
+    return { quality, bitrate: -bitrate };
   };
   valid.sort((a, b) => {
     const ra = rank(a);
@@ -82,30 +94,100 @@ function pickPipedAudio(streams: unknown[]): { url: string; mime: string } | nul
   return { url: best.url, mime: (best.mimeType ?? "").split(";")[0].trim().toLowerCase() };
 }
 
+/*
+ * Stream-URL memory cache: mirror proxy URLs are reusable for a long while
+ * (they are instance-proxy links, not IP-locked googlevideo signatures), so
+ * a resolved videoId can be replayed instantly on retry, back-navigation and
+ * next-track prefetch. TTL 30 min, cleared on failure by the caller.
+ */
+const STREAM_CACHE_TTL_MS = 30 * 60 * 1000;
+const streamCache = new Map<string, { url: string; via: string; at: number }>();
+
+export function peekCachedStream(videoId: string): RemoteStream | null {
+  const hit = streamCache.get(videoId);
+  if (!hit) return null;
+  if (Date.now() - hit.at > STREAM_CACHE_TTL_MS) {
+    streamCache.delete(videoId);
+    return null;
+  }
+  return { url: hit.url, via: hit.via };
+}
+
+export function dropCachedStream(videoId: string): void {
+  streamCache.delete(videoId);
+}
+
+/*
+ * Stream quality preference (Settings): low / normal / high, plus an
+ * automatic Data Saver on metered/mobile networks. Low ranks the SMALLEST
+ * usable audio stream first; high prefers the largest bitrate mp4.
+ */
+export type StreamQuality = "low" | "normal" | "high";
+const QUALITY_KEY = "orca.streamQuality";
+
+export function getStreamQuality(): StreamQuality {
+  try {
+    const saved = localStorage.getItem(QUALITY_KEY) as StreamQuality | null;
+    if (saved === "low" || saved === "high") return saved;
+  } catch {
+    /* storage unavailable */
+  }
+  /* Automatic Data Saver: respect the OS-level save-data hint and slow
+     connections so users on mobile networks are not asked to dig in Settings. */
+  try {
+    const conn = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (conn?.saveData) return "low";
+    const et = conn?.effectiveType ?? "";
+    if (et === "slow-2g" || et === "2g" || et === "3g") return "low";
+  } catch {
+    /* connection info unavailable */
+  }
+  return "normal";
+}
+
+export function setStreamQuality(q: StreamQuality): void {
+  try {
+    if (q === "normal") localStorage.removeItem(QUALITY_KEY);
+    else localStorage.setItem(QUALITY_KEY, q);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 export async function resolveFromBrowser(videoId: string): Promise<RemoteStream | null> {
-  for (const base of PIPED_APIS) {
-    try {
-      const res = await fetch(`${base}/streams/${videoId}`, { signal: await withTimeout(8000) });
-      if (!res.ok) continue;
+  const cached = peekCachedStream(videoId);
+  if (cached) return cached;
+
+  /* RACE, not ladder: every Piped instance is asked simultaneously (staggered
+     by 150ms to avoid a burst) with a per-instance timeout — the first
+     instance that returns a usable stream wins. The old sequential ladder
+     could burn 8s per dead instance before playback started. */
+  const raced = await Promise.any(
+    PIPED_APIS.map(async (base, i) => {
+      await new Promise((r) => setTimeout(r, i * 150));
+      const res = await fetch(`${base}/streams/${videoId}`, { signal: await withTimeout(4500) });
+      if (!res.ok) throw new Error("bad status");
       const data = (await res.json()) as { audioStreams?: unknown[] };
       const best = pickPipedAudio(data.audioStreams ?? []);
-      if (!best) continue;
-      if (await streamFetchable(best.url, true)) {
-        return { url: best.url, via: `piped (${host(base)})` };
-      }
-    } catch {
-      // instance unreachable from this network — try the next one
-    }
+      if (!best) throw new Error("no audio");
+      return { url: best.url, via: `piped (${host(base)})` };
+    }),
+  ).catch(() => null);
+
+  if (raced) {
+    streamCache.set(videoId, { ...raced, at: Date.now() });
+    return raced;
   }
-  for (const base of INVIDIOUS) {
-    const url = `${base}/latest_version?id=${videoId}&itag=140&local=true`;
-    try {
-      if (await streamFetchable(url, true)) {
-        return { url, via: `invidious (${host(base)})` };
-      }
-    } catch {
-      // next instance
-    }
-  }
-  return null;
+
+  /* Invidious wave: also raced in parallel. */
+  const invidious = await Promise.any(
+    INVIDIOUS.map(async (base) => {
+      const url = `${base}/latest_version?id=${videoId}&itag=140&local=true`;
+      if (!(await streamFetchable(url, true))) throw new Error("unfetchable");
+      return { url, via: `invidious (${host(base)})` };
+    }),
+  ).catch(() => null);
+
+  if (invidious) streamCache.set(videoId, { ...invidious, at: Date.now() });
+  return invidious;
 }

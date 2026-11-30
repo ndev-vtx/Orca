@@ -19,7 +19,11 @@ import { api } from "../services/api";
 import { Capacitor } from "@capacitor/core";
 import { audioEngine, type EngineEvent } from "../services/audioEngine";
 import { isNativeAudioAvailable } from "../services/nativeAudio";
-import { resolveFromBrowser } from "../services/instances";
+import {
+  resolveFromBrowser,
+  dropCachedStream,
+  peekCachedStream,
+} from "../services/instances";
 import { acquireOfflineObjectUrl, hasAudio } from "../services/offlineCache";
 import { isProductionBackend } from "../services/api";
 import { lookupSong, rememberSong } from "./trackCache";
@@ -157,6 +161,7 @@ interface PlaybackState {
   slowedReverb: boolean;
   /** Sleep timer: timed countdown or "end of track". Null = off. */
   sleepTimer: { mode: "time" | "track"; endsAt?: number } | null;
+  privateSession: boolean;
   lyricsOpen: boolean;
   lyricsStatus: LyricsStatus;
   lyricsVideoId: string | null;
@@ -190,6 +195,7 @@ interface PlaybackState {
   smartUpcoming: string[];
   setSlowedReverb(on: boolean): void;
   setSleepTimer(mode: "15" | "30" | "60" | "track" | null): void;
+  setPrivateSession(on: boolean): void;
   toggleLyrics(): void;
   ensureLyrics(): Promise<void>;
   clearNotice(): void;
@@ -231,6 +237,19 @@ let radioSeed: string | null = null;
 let radioInFlight = false;
 let advanceAfterRadio = false;
 let historyReportedId: string | null = null;
+let longTrackPosLast = 0;
+function longTrackPosSave(posMs: number): void {
+  const now = Date.now();
+  if (now - longTrackPosLast < 5000) return;
+  longTrackPosLast = now;
+  try {
+    const st = usePlayerStore.getState();
+    if (st.current) localStorage.setItem(`orca.pos.${st.current.videoId}`, String(Math.round(posMs)));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 const proxyTried = new Set<string>();
 const browserTried = new Set<string>();
 const backendTried = new Set<string>();
@@ -301,6 +320,7 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
   }
 
   function failTrack(song: SongDto, message: string, permanent: boolean): void {
+    dropCachedStream(song.videoId);
     if (loadedId === song.videoId) switching = false;
     set({ loading: false, lastError: message });
     announce(message);
@@ -379,6 +399,9 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
   }
 
   function reportHistory(song: SongDto, context: string): void {
+    /* Private Session: incognito listening — no plays are recorded, so
+       Recap / Daylist / recently-played stay frozen until it is turned off. */
+    if (get().privateSession) return;
     if (historyReportedId === song.videoId) return;
     historyReportedId = song.videoId;
     void api.nowPlaying(song, context).catch(() => undefined);
@@ -399,6 +422,11 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
       const st = get();
       const upcoming = st.queue[st.cursor + 1];
       if (!upcoming) return;
+      /* Warm the next track's STREAM too — the mirror result is cached in
+         memory, so the next track transition resolves near-instantly. */
+      if (!peekCachedStream(upcoming.videoId)) {
+        void resolveFromBrowser(upcoming.videoId).catch(() => undefined);
+      }
       /* Warm the next track's rich metadata so its page opens instantly. */
       if (!lookupSong(upcoming.videoId)) {
         void api
@@ -466,6 +494,10 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
       case "progress": {
         set({ positionMs: event.positionMs, durationMs: event.durationMs });
         scheduleSessionSave();
+        /* Remember exact position inside long tracks/mixes (>15 min). */
+        if (event.durationMs > 15 * 60 * 1000 && event.positionMs > 0) {
+          longTrackPosSave(event.positionMs);
+        }
         if (
           "mediaSession" in navigator &&
           event.durationMs > 0 &&
@@ -583,6 +615,19 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
     nativeMediaUpdate(song, false);
 
     /*
+     * Resume long tracks/mixes where they were left (>15 min only — regular
+     * songs always restart from the top, matching Spotify).
+     */
+    if (resumeAtMs <= 0) {
+      try {
+        const savedPos = Number(localStorage.getItem(`orca.pos.${song.videoId}`) ?? "0");
+        if (savedPos > 30_000) resumeAtMs = savedPos;
+      } catch {
+        /* storage unavailable */
+      }
+    }
+
+    /*
      * Offline downloads (v1.6.0): a cached track plays straight from its
      * IndexedDB blob via the <audio> sink — zero network, works with the
      * tab offline. Blob URLs cannot feed the native ExoPlayer sink, so this
@@ -676,6 +721,13 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
     playbackRate: loadInt(PLAYER_RATE_KEY, 100, 50, 250) / 100,
     slowedReverb: loadBool(PLAYER_SLOWED_KEY),
     sleepTimer: null,
+    privateSession: (() => {
+      try {
+        return localStorage.getItem("orca.privateSession") === "1";
+      } catch {
+        return false;
+      }
+    })(),
     lyricsOpen: false,
     lyricsStatus: "idle",
     lyricsVideoId: null,
@@ -1068,12 +1120,39 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
       announce(`sleep timer — ${minutes} minutes`);
       sleepTimerHandle = window.setTimeout(() => {
         sleepTimerHandle = null;
-        set({ sleepTimer: null });
-        if (get().playing) {
-          audioEngine.pause();
-          announce("sleep timer — paused");
-        }
-      }, minutes * 60 * 1000);
+        /* Smooth fade-out: glide volume to silence over the final 5 seconds
+           instead of an abrupt stop, then restore the listener's volume. */
+        const fadeMs = 5000;
+        const startVolume = get().volume;
+        const startMuted = get().muted;
+        const startedAt = Date.now();
+        const fadeStep = (): void => {
+          const t = Math.min(1, (Date.now() - startedAt) / fadeMs);
+          const eased = t * t; /* ease-in: barely audible dip at first */
+          audioEngine.setVolume(Math.max(0, Math.round(startVolume * (1 - eased))), startMuted, get().normalizeVolume);
+          if (t < 1) {
+            window.setTimeout(fadeStep, 200);
+          } else {
+            audioEngine.setVolume(startVolume, startMuted, get().normalizeVolume);
+            if (get().playing) {
+              audioEngine.pause();
+              announce("sleep timer — paused");
+            }
+          }
+        };
+        if (get().playing) fadeStep();
+      }, minutes * 60 * 1000 - 5000);
+    },
+
+    setPrivateSession: (on) => {
+      try {
+        if (on) localStorage.setItem("orca.privateSession", "1");
+        else localStorage.removeItem("orca.privateSession");
+      } catch {
+        /* storage unavailable */
+      }
+      set({ privateSession: on });
+      announce(on ? "private session on — listening is not recorded" : "private session off");
     },
 
     toggleLyrics: () => {

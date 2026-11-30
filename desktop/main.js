@@ -242,10 +242,32 @@ function showWindow() {
   win.focus();
 }
 
+function windowBounds() {
+  try {
+    const fs = require("fs");
+    const file = path.join(app.getPath("userData"), "window-bounds.json");
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (saved && saved.width >= 420 && saved.height >= 320) return saved;
+  } catch {}
+  return { width: 1280, height: 800 };
+}
+
+function saveWindowBounds() {
+  if (!win || win.isDestroyed() || win.isMinimized() || win.isMaximized()) return;
+  try {
+    const fs = require("fs");
+    const file = path.join(app.getPath("userData"), "window-bounds.json");
+    fs.writeFileSync(file, JSON.stringify(win.getBounds()));
+  } catch {}
+}
+
 function createWindow() {
+  const bounds = windowBounds();
   win = new BrowserWindow({
-    width: 1280,
-    height: 800,
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
     minWidth: 420,
     minHeight: 320,
     backgroundColor: "#05070C",
@@ -266,7 +288,11 @@ function createWindow() {
   nativeTheme.themeSource = "dark";
 
   win.once("ready-to-show", () => {
-    if (win && !win.isDestroyed()) win.show();
+    /* Launch-minimized: ORCA_START_MINIMIZED=1 (or the --hidden switch set by
+       an autostart entry) keeps Orca in the tray with audio ready. */
+    const startHidden =
+      process.env.ORCA_START_MINIMIZED === "1" || process.argv.includes("--hidden");
+    if (win && !win.isDestroyed() && !startHidden) win.show();
     updateThumbar();
   });
 
@@ -298,11 +324,15 @@ function createWindow() {
   /* Background playback: closing the window hides it (audio keeps playing).
    * A real quit only happens via the tray / app.quit(). */
   win.on("close", (event) => {
+    saveWindowBounds();
     if (!quitting) {
       event.preventDefault();
       if (win && !win.isDestroyed()) win.hide();
     }
   });
+
+  win.on("resize", () => saveWindowBounds());
+  win.on("move", () => saveWindowBounds());
 
   win.on("closed", () => {
     win = null;

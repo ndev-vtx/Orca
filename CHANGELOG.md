@@ -3,6 +3,20 @@
 All notable changes to **Orca** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project adheres to semantic versioning.
 
+## [1.8.0]
+
+### Performance
+- **Fast track loading (APK + web + exe)**: the Piped mirror ladder is now a parallel race (all instances asked at once, 4.5s per-instance timeout, first valid stream wins) instead of up to 7 sequential 8s attempts; resolved mirror URLs are cached in memory for 30 minutes; the next queue track's stream is pre-warmed right after the current one starts playing — track transitions resolve near-instantly, and a failed track drops its cache entry.
+
+### Added
+- **Audio quality & Data Saver**: Settings → Playback → Low / Normal / High stream quality; Low prefers the smallest usable audio stream and is applied automatically on save-data or slow (2G/3G) connections.
+- **Private Session**: Settings toggle that pauses history, Recap and Daylist tracking for incognito listening.
+- **Long-track resume**: tracks/mixes longer than 15 minutes remember the exact position (throttled save) and reopen where left off; regular songs still start from the top.
+- **Sleep timer smooth fade-out**: volume glides to silence over the final 5 seconds instead of an abrupt stop, then restores.
+- **Ctrl+K / Cmd+K** focuses search from anywhere on desktop web and the exe (`/` already worked).
+- **Clickable artist in the player bar** — the artist line now opens artist results (title still opens its track context).
+- **Windows exe**: window position/size are remembered across launches, and `ORCA_START_MINIMIZED=1` / `--hidden` launches straight to the tray with audio ready.
+
 ## [1.7.0]
 
 ### Fixed
