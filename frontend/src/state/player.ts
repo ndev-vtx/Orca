@@ -505,7 +505,7 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
           })
           .catch(() => undefined);
       }
-    }, 1500);
+    }, 800);
   }
 
   function updateMediaSession(song: SongDto): void {
@@ -1030,7 +1030,10 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
        * out when it eventually answers. The next toggle resumes via playCurrent.
        */
       if (state.loading) {
-        audioEngine.pause();
+        /* Explicit web-UI pause during a hanging load — parks the in-flight
+           resolver's stream so it can never start sound behind the user's
+           back; the next play press loads the parked stream. */
+        audioEngine.pauseWhileLoading();
         set({ playing: false, loading: false });
         return;
       }

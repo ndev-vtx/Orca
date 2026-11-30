@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { usePlayerStore } from "../state/player";
@@ -39,9 +39,13 @@ export default function TrackMenu() {
   const downloadTrack = useOfflineStore((s) => s.download);
   const removeDownload = useOfflineStore((s) => s.remove);
   const ref = useRef<HTMLDivElement | null>(null);
+  /* Compact menu: secondary actions collapse behind Show more / Show less
+     (Xem thêm / Ẩn bớt) so the menu never overflows the viewport. */
+  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     if (!menu) return;
+    setExpanded(false);
     const onDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) closeMenu();
     };
@@ -114,7 +118,8 @@ export default function TrackMenu() {
   const goSearch = (q: string) => navigate(`/search?q=${encodeURIComponent(q)}`);
   const openTrack = () => navigate(`/track/${encodeURIComponent(song.videoId)}`);
 
-  const items: { label: string; hint?: string; danger?: boolean; run: () => void }[] = [
+  type MenuItem = { label: string; hint?: string; danger?: boolean; run: () => void };
+  const primary: MenuItem[] = [
     { label: "Add to playlist", run: () => openPicker(song) },
     {
       label: saved ? "Remove from Liked Songs" : "Add to Liked Songs",
@@ -140,6 +145,9 @@ export default function TrackMenu() {
                   notify(err instanceof Error ? err.message : "Download failed"),
               ),
           },
+    { label: "Share", run: () => void share() },
+  ];
+  const secondary: MenuItem[] = [
     {
       label: "Smart Shuffle",
       hint: "suggestions from this track",
@@ -163,14 +171,13 @@ export default function TrackMenu() {
       : []),
     { label: "Open track page", run: act(openTrack) },
     { label: "Share song card…", run: () => void shareCard() },
-    { label: "Share", run: () => void share() },
     ...(currentId === song.videoId
       ? [{ label: `Copy link at ${formatTime(positionMs)}`, run: () => void shareTimestamped() }]
       : []),
   ];
 
   if (playlistId !== undefined) {
-    items.unshift({
+    primary.unshift({
       label: "Remove from this playlist",
       danger: true,
       run: () =>
@@ -181,9 +188,10 @@ export default function TrackMenu() {
   }
 
   // Estimate the rendered height so a menu opened near the bottom edge stays
-  // inside the viewport instead of clipping off-screen (includes the playback
-  // speed + sleep timer groups).
-  const estimatedHeight = 205 + items.length * 38;
+  // inside the viewport instead of clipping off-screen. Only the primary
+  // items + toggle render collapsed; the rest scrolls inside the max-height.
+  const visibleCount = primary.length + (expanded ? secondary.length : 0) + 1;
+  const estimatedHeight = 205 + visibleCount * 38;
 
   return createPortal(
     <div
@@ -199,7 +207,7 @@ export default function TrackMenu() {
       <p className="ctxmenu__title" title={song.title}>
         {song.title}
       </p>
-      {items.map((item) => (
+      {primary.map((item) => (
         <button
           key={item.label}
           role="menuitem"
@@ -214,6 +222,28 @@ export default function TrackMenu() {
         </button>
       ))}
 
+      {expanded &&
+        secondary.map((item) => (
+          <button
+            key={item.label}
+            role="menuitem"
+            className="ctxmenu__item"
+            onClick={() => {
+              closeMenu();
+              item.run();
+            }}
+          >
+            {item.label}
+            {item.hint && <span className="ctxmenu__hint">{item.hint}</span>}
+          </button>
+        ))}
+
+      <button className="ctxmenu__toggle" onClick={() => setExpanded((v) => !v)}>
+        {expanded ? "Show less · Ẩn bớt" : "Show more · Xem thêm"}
+      </button>
+
+      {expanded && (
+        <>
       {/* Playback speed — applies instantly; the menu stays open so presets
           can be compared by ear. Slowed + Reverb keeps pitch down on sinks
           that support it (audio/native); the IFrame sink gets the 0.85x rate. */}
@@ -272,6 +302,8 @@ export default function TrackMenu() {
           )}
         </div>
       </div>
+        </>
+      )}
     </div>,
     document.body,
   );

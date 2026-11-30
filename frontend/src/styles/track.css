@@ -157,6 +157,9 @@
   z-index: 400;
   width: 236px;
   padding: 6px;
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-radius: 12px;
   background: var(--orca-surface-raised, #1a1a1a);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -706,4 +709,23 @@
   margin-left: 6px;
   color: var(--orca-accent, #4d6bfe);
   vertical-align: middle;
+}
+
+/* Show more / Show less toggle (compact three-dot menu). */
+.ctxmenu__toggle {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--orca-accent, #4d6bfe);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+.ctxmenu__toggle:hover {
+  background: rgba(77, 107, 254, 0.12);
 }

@@ -56,7 +56,7 @@ const SEEK_TOLERANCE_MS = 600;
  * is the ONLY one that survives screen lock, but waiting too long is its own
  * failure: mirrors that answer inside the fuse keep playback native, dead
  * mirrors fall through fast. 7s bounds the whole resolve race. */
-const NATIVE_FUSE_MS = 7000;
+const NATIVE_FUSE_MS = 6000;
 
 /*
  * iOS Safari frequently refuses to start (and to seek inside) media that
@@ -986,7 +986,7 @@ export class AudioEngine {
           });
       };
       if (isProductionBackend()) {
-        this.nativeBackendTimer = window.setTimeout(backendResolve, 1800);
+        this.nativeBackendTimer = window.setTimeout(backendResolve, 1200);
       } else {
         backendResolve();
       }
@@ -1123,6 +1123,17 @@ export class AudioEngine {
     window.addEventListener("touchstart", unlock, { once: true, passive: true });
   }
 
+  /*
+   * Web-UI pause DURING a hanging load: react instantly AND park whatever
+   * the in-flight resolver eventually returns, so the user's pause intent is
+   * honoured even when the stream answers late. Only this explicit path
+   * parks — never the lock-screen/notification pause (see pause()).
+   */
+  pauseWhileLoading(): void {
+    this.pausedDuringLoad = true;
+    this.pause();
+  }
+
   playCurrent(): void {
     this.userWantsPlayback = true;
     this.pausedDuringLoad = false;
@@ -1169,7 +1180,13 @@ export class AudioEngine {
 
   pause(): void {
     this.userWantsPlayback = false;
-    this.pausedDuringLoad = true;
+    /*
+     * Deliberately NOT setting pausedDuringLoad here: pause must never park
+     * an in-flight stream — lock-screen/notification play-pause round-trips
+     * through the SERVICE directly (no JS), and a stream parked in JS would
+     * leave the native play command with nothing to play (background
+     * silence). Parking is only for the explicit web-UI case below.
+     */
     /*
      * Also cancel a still-pending play intent: the user asked for playback
      * while the player was loading, then changed their mind before the

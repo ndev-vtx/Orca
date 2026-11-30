@@ -53,7 +53,7 @@ async function streamFetchable(url: string, instanceAlive: boolean): Promise<boo
   try {
     const res = await fetch(url, {
       headers: { Range: "bytes=0-1023" },
-      signal: await withTimeout(3500),
+      signal: await withTimeout(3000),
     });
     return res.ok || res.status === 206;
   } catch {
@@ -167,7 +167,7 @@ export async function resolveFromBrowser(videoId: string): Promise<RemoteStream 
   const raced = await Promise.any([
     ...PIPED_APIS.map(async (base, i) => {
       await new Promise((r) => setTimeout(r, i * 60));
-      const res = await fetch(`${base}/streams/${videoId}`, { signal: await withTimeout(3500) });
+      const res = await fetch(`${base}/streams/${videoId}`, { signal: await withTimeout(3000) });
       if (!res.ok) throw new Error("bad status");
       const data = (await res.json()) as { audioStreams?: unknown[] };
       const best = pickPipedAudio(data.audioStreams ?? []);

@@ -3,6 +3,20 @@
 All notable changes to **Orca** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project adheres to semantic versioning.
 
+## [1.9.2]
+
+### Fixed
+- **Background audio regression (introduced in 1.9.1):** the pause-during-load parking in 1.9.1 armed itself on EVERY `pause()` — including pauses while a stream resolve was in flight whose play command later arrives through the native service (lock-screen/notification round-trip, no JS involved). The resolved stream sat parked in JavaScript while the service's native "play" had nothing to play, so background playback went silent after a pause. Parking is now scoped to the explicit web-UI path only (`pauseWhileLoading()`); the regular pause() never parks, and lock-screen play/pause keeps working natively.
+
+### Improved
+- **Even faster start:** mirror race timeouts 3.5s → 3s, native fuse 7s → 6s, backend backup resolve 1.8s → 1.2s, next-track prefetch 1.5s → 0.8s.
+
+### Added
+- **Compact three-dot menu:** primary actions only by default (add to playlist / Liked Songs / queue, download state, share), with a **"Show more · Xem thêm" / "Show less · Ẩn bớt"** toggle revealing the rest (Smart Shuffle, radio, artist/album navigation, song card, timestamped link, playback speed + sleep-timer pills). The menu is height-capped (`max-height: min(70vh, 560px)`) with contained scrolling, so it never overflows the viewport on mobile or desktop.
+
+### Verified
+- `npx tsc -b && npm run build` clean; jsdom boot simulation: React mounts, zero errors; backend `pytest` 102 passing.
+
 ## [1.9.1]
 
 ### Fixed
