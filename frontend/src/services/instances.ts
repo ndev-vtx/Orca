@@ -154,9 +154,26 @@ export function setStreamQuality(q: StreamQuality): void {
   }
 }
 
-export async function resolveFromBrowser(videoId: string): Promise<RemoteStream | null> {
+/*
+ * In-flight dedupe: hover-warm, next-track prefetch and the real click-load
+ * all call resolveFromBrowser. Without sharing, the same videoId could run
+ * several mirror races in parallel — each opening ~10 fetches, starving the
+ * browser's 6-connections-per-host pool and slowing the REAL load down.
+ * One shared promise per videoId: everyone awaits the same race.
+ */
+const inFlight = new Map<string, Promise<RemoteStream | null>>();
+
+export function resolveFromBrowser(videoId: string): Promise<RemoteStream | null> {
   const cached = peekCachedStream(videoId);
-  if (cached) return cached;
+  if (cached) return Promise.resolve(cached);
+  const running = inFlight.get(videoId);
+  if (running) return running;
+  const p = doResolveFromBrowser(videoId).finally(() => inFlight.delete(videoId));
+  inFlight.set(videoId, p);
+  return p;
+}
+
+async function doResolveFromBrowser(videoId: string): Promise<RemoteStream | null> {
 
   /* ONE combined race: every Piped AND Invidious instance is asked at the
      same time (100ms stagger to avoid a burst), each with a short per-request
@@ -197,15 +214,21 @@ export async function resolveFromBrowser(videoId: string): Promise<RemoteStream 
 /*
  * Fire-and-forget stream warm-up for a videoId the user is ABOUT to play
  * (row hover / pre-pick). Cache-checked, never throws, never races with an
- * in-flight resolve for the same id. Turns "click → resolve → buffer" into
- * "click → buffer" on desktop.
+ * in-flight resolve for the same id. "Latest wins" debounce: sweeping the
+ * mouse across a 30-row list fires ONE warm (the last hovered row), not 30
+ * mirror races that would starve the real click-load. Turns
+ * "click → resolve → buffer" into "click → buffer" on desktop.
  */
-const warming = new Set<string>();
+let warmTimer: number | null = null;
+let warmTarget = "";
 export function warmStream(videoId: string): void {
-  if (!videoId || warming.has(videoId)) return;
-  if (peekCachedStream(videoId)) return;
-  warming.add(videoId);
-  void resolveFromBrowser(videoId)
-    .catch(() => undefined)
-    .finally(() => warming.delete(videoId));
+  if (!videoId || peekCachedStream(videoId)) return;
+  warmTarget = videoId;
+  if (warmTimer !== null) return;
+  warmTimer = window.setTimeout(() => {
+    warmTimer = null;
+    const id = warmTarget;
+    if (!id || peekCachedStream(id)) return;
+    void resolveFromBrowser(id).catch(() => undefined);
+  }, 200);
 }

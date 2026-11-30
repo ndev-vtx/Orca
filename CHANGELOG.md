@@ -3,6 +3,17 @@
 All notable changes to **Orca** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project adheres to semantic versioning.
 
+## [1.9.4]
+
+### Fixed
+- **Restored v1.9.0-level fast loading (root cause of the v1.9.1-3 slowdown):** `resolveFromBrowser` had no in-flight dedupe, so hover-warm + next-track prefetch + the real click-load could run several mirror races in PARALLEL for the same video — each opening ~10 fetches, starving the browser's 6-connections-per-host pool and slowing the actual click-load. One shared promise per videoId now: everyone awaits the same race; zero duplicate mirror storms.
+- **Hover-warm debounce ("latest wins"):** sweeping the mouse across a track list fired one mirror race per hovered row (30 rows = 30 races). Warm-up is now debounced 200ms and only the LAST hovered row is warmed — a click still starts with the resolve already cached.
+- **Impatient play-tap no longer kills the load it waits for:** the store's toggle-during-load branch parked the in-flight stream even when the tap was a PLAY (not a pause) press, so the resolver's answer was parked and the user waited forever. Parking now only happens on an explicit PAUSE during load (state.playing was true); a play tap during load is a no-op and the load continues.
+
+### Notes
+- No timing constants changed (3s mirrors / 6s native fuse / 1.2s backend / 0.8s prefetch stay from v1.9.2-3) — the regression was behavioural, not the timeouts.
+- Background audio (native queue depth 4, stopWithTask=false) and instant stop/pause semantics are untouched.
+
 ## [1.9.3]
 
 ### Fixed

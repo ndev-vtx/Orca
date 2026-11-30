@@ -1029,12 +1029,18 @@ export const usePlayerStore = create<PlaybackState>((set, get) => {
        * parks its stream (engine.pausedDuringLoad) instead of blasting sound
        * out when it eventually answers. The next toggle resumes via playCurrent.
        */
-      if (state.loading) {
-        /* Explicit web-UI pause during a hanging load — parks the in-flight
+      if (state.loading && state.playing) {
+        /* Explicit web-UI PAUSE during a hanging load — parks the in-flight
            resolver's stream so it can never start sound behind the user's
            back; the next play press loads the parked stream. */
         audioEngine.pauseWhileLoading();
         set({ playing: false, loading: false });
+        return;
+      }
+      if (state.loading) {
+        /* PLAY pressed during a hanging load: impatient tap, NOT a pause —
+           do nothing. Parking here (pre-v1.9.4 behaviour) killed the very
+           load the user was waiting for and made loads feel stuck. */
         return;
       }
       if (state.current && loadedId === state.current.videoId) {
