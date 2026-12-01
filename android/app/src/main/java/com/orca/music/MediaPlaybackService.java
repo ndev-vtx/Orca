@@ -101,6 +101,12 @@ public class MediaPlaybackService extends Service {
     private ExoPlayer player;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean progressTicking = false;
+    /* Bounded native auto-retry: one silent recovery per loaded item when
+       ExoPlayer throws a source/network error. Without this, a mid-stream
+       403/expired-URL error in the BACKGROUND (WebView frozen, JS unable to
+       recover) killed playback permanently — the "background music dies
+       abruptly" report. Reset on every nativeLoad and item transition. */
+    private boolean errorRetryUsed = false;
     /* Persisted playback rate (speed / slowed+reverb pitch). ExoPlayer resets
        playback parameters on every new MediaItem, so nativeLoad re-applies
        them — the web layer's nativeRate call often arrives while the service
@@ -331,6 +337,7 @@ public class MediaPlaybackService extends Service {
                 updateSession();
                 NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
                 if (nm != null) nm.notify(NOTIFICATION_ID, buildNotification());
+                errorRetryUsed = false;
                 if (videoId != null && !videoId.isEmpty()) {
                     emitAudioTrack(videoId, title, artist);
                 }
@@ -340,8 +347,32 @@ public class MediaPlaybackService extends Service {
             @Override public void onPlayerError(PlaybackException error) {
                 String msg = error.getMessage() == null ? "native playback error" : error.getMessage();
                 Log.e(TAG, "onPlayerError: " + msg, error);
-                emitAudioMessage("error", msg);
                 setProgressTicking(false);
+                if (!errorRetryUsed) {
+                    errorRetryUsed = true;
+                    Log.w(TAG, "onPlayerError: native auto-retry");
+                    mainHandler.postDelayed(() -> {
+                        if (player == null) return;
+                        try {
+                            /* Expired mirror URL: hop to the next preloaded
+                               item (a different, fresher stream) when one is
+                               queued; otherwise give the same item one more
+                               prepare from its start. */
+                            if (player.hasNextMediaItem()) {
+                                player.seekToNextMediaItem();
+                            } else {
+                                player.seekToDefaultPosition();
+                            }
+                            player.prepare();
+                            player.play();
+                        } catch (Exception e) {
+                            Log.e(TAG, "native auto-retry failed", e);
+                            emitAudioMessage("error", msg);
+                        }
+                    }, 600);
+                    return;
+                }
+                emitAudioMessage("error", msg);
             }
         });
     }
@@ -376,6 +407,7 @@ public class MediaPlaybackService extends Service {
                 item = item.buildUpon().setMediaId(videoId).build();
                 metaByVideoId.put(videoId, new TrackMeta(fTitle, fArtist));
             }
+            errorRetryUsed = false;
             player.setMediaItem(item, Math.max(0L, resumeMs));
             player.prepare();
             applyRate();

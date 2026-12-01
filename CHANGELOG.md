@@ -3,6 +3,16 @@
 All notable changes to **Orca** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project adheres to semantic versioning.
 
+## [1.9.5]
+
+### Fixed
+- **Progress bar stuck at 0:00 / desynced play-pause icon after app restart:** the engine's native echo guard dropped EVERY service event while the JS sink still held its default ("yt") — so when the app was (re)opened while the foreground service kept playing, the UI froze at 0:00 with the wrong play/pause state while ExoPlayer sounded on. A "sync" event with no active web-side load is now adopted regardless of sink; the engine switches to the native sink, silences the IFrame/<audio> sinks, and the UI follows the real stream (position, duration, playing state).
+- **Restart-from-beginning:** session position was saved as 0 because progress events never reached the store (same echo-guard drop). With adoption fixed, the saved position is the real one and the first play resumes where the service left off.
+- **Background music dying abruptly ("tắt bụp"):** an ExoPlayer source/network error (expired mirror URL, mid-stream 403) in the background emitted an error to the frozen WebView and stopped forever. The service now auto-recovers natively ONCE per loaded item: hop to the next preloaded item (fresher stream) or re-prepare the current one — no JS needed. Reset on every nativeLoad and item transition.
+
+### Notes
+- Fast startup path untouched (in-flight dedupe + debounced hover-warm from v1.9.4 stay).
+
 ## [1.9.4]
 
 ### Fixed

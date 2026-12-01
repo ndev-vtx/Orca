@@ -269,7 +269,13 @@ export class AudioEngine {
    */
   private wireNativeAudio(): void {
     onNativeAudioEvent((event: NativeAudioEvent) => {
-      if (this.sink !== "native") return;
+      /* Service-survival adoption: a "sync" arriving while NO web-side load
+         is active (sourceId === null) means the app was (re)started while
+         the foreground service kept playing. Accept it even though the JS
+         sink still holds its "yt" default — otherwise the echo guard drops
+         EVERY native event and the UI freezes at 0:00 with a desynced
+         play/pause icon while ExoPlayer sounds on in the background. */
+      if (this.sink !== "native" && !(event.state === "sync" && this.sourceId === null)) return;
       this.nativePosMs = event.positionMs;
       this.nativeDurMs = event.durationMs;
       /* Native auto-advance (preloaded queue) or wake-up resync: ExoPlayer
@@ -286,6 +292,15 @@ export class AudioEngine {
            position/metadata). Plain "track" events require an active sink. */
         (event.state === "sync" || this.sourceId !== null)
       ) {
+        if (this.sink !== "native") {
+          /* Route all future native events through the normal echo guard and
+             silence every web sink so nothing can double-play. */
+          this.sink = "native";
+          if (this.yt && this.ytReady) {
+            try { this.yt.stopVideo(); } catch { /* stale iframe */ }
+          }
+          this.el.pause();
+        }
         this.sourceId = eventVideoId;
         this.nativePlaying = event.playing ?? false;
         this.nativePosMs = event.positionMs;
