@@ -3,6 +3,17 @@
 All notable changes to **Orca** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project adheres to semantic versioning.
 
+## [1.9.6]
+
+### Fixed
+- **Google sign-in spawned a pile of Orca windows on Windows (the "overlapping windows / stuck on Đang tải (chế độ ứng dụng)…" report):** desktop's `setWindowOpenHandler` ALLOWED same-origin popups (the /auth/google bridge) to open as new Electron windows. Google rejects OAuth from Electron's embedded UA (`disallowed_useragent`), so each window hung on the loading state while the modal stayed open — modal + stuck window + extra background windows, exactly the screenshot. EVERY `window.open` now routes to the SYSTEM DEFAULT browser (`shell.openExternal`); zero windows are ever created inside the app for auth.
+- **Bridge return was platform-blind:** the bridge page fired the Android-only `com.orca.music://` scheme first even on Windows, popping Windows' "You'll need a new app to open this link" dialog and delaying the token return by the 1.2s fallback timer. It now reads the browser UA: Android → `com.orca.music://oauth-callback` (legacy `orca://auth` fallback); desktop → `orca://oauth-callback` directly (the only protocol desktop/main.js registers).
+- **Success screen made explicit:** the bridge now shows "Login succeed, you can close this tab." (plus the Vietnamese line) once the token is in hand, and the app auto-signs-in via the existing deep-link/orcaoauth relay — modal closes itself on success.
+
+### Audit notes (Windows + Android)
+- APK flow re-verified end-to-end statically: system-browser bridge page → GSI (real browser UA) → token exchange → `com.orca.music://oauth-callback` intent-filter (AndroidManifest) → `appUrlOpen` → auto sign-in. `@capacitor/app` + `@capacitor/browser` confirmed wired in the Android build.
+- Fast startup (v1.9.4 dedupe/debounce), background playback (v1.9.5 native error auto-retry + queue depth 4), seek/progress sync and play/pause states all untouched by this release.
+
 ## [1.9.5]
 
 ### Fixed

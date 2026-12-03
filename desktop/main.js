@@ -50,7 +50,8 @@ let playingState = false;
  * Google blocks OAuth inside embedded browsers ("disallowed_useragent" —
  * Electron's user agent is rejected), so Google sign-in completes in the
  * SYSTEM browser: the exe opens the deployed Orca bridge page externally
- * (web app's window.open → setWindowOpenHandler below), the user signs in
+ * (web app's window.open → setWindowOpenHandler below ALWAYS routes to
+ * shell.openExternal — never a second Electron window), the user signs in
  * there, and the bridge hands the session token back via the orca:// deep
  * link. Registering the protocol lets Windows/macOS route that link back to
  * this app; the token is relayed into the web app as an "orcaoauth" window
@@ -303,12 +304,14 @@ function createWindow() {
     if (win && !win.isDestroyed()) win.setTitle(title.startsWith("Orca") ? title : `Orca — ${title}`);
   });
 
-  /* External links (OAuth flows, docs, release pages) open in the real
-   * browser instead of navigating the app window away. */
+  /* EVERY window.open goes to the SYSTEM DEFAULT browser — including our own
+   * origin (the /auth/google OAuth bridge). Previously same-origin popups
+   * were allowed to open as new Electron windows: Google rejects OAuth from
+   * Electron's embedded UA ("disallowed_useragent"), so the user got a pile
+   * of Orca windows stuck on "Đang tải (chế độ ứng dụng)…" instead of a clean
+   * sign-in in Chrome/Edge. External completion returns the token via the
+   * orca:// deep link, which arrives through argv / open-url below. */
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith("https://orca-d.vercel.app") || url.startsWith("http://localhost")) {
-      return { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true } };
-    }
     void shell.openExternal(url);
     return { action: "deny" };
   });

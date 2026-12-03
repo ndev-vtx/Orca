@@ -1,4 +1,4 @@
 """Orca — a cozy floating music companion that lives on your desktop."""
 
-__version__ = "1.9.5"
+__version__ = "1.9.6"
 __all__ = ["__version__"]

@@ -64,9 +64,22 @@ function loadGoogleScript(): Promise<void> {
   });
 }
 
-/* Canonical deep link first, legacy scheme as an immediate backup. */
+/* Platform-aware deep link. The bridge page runs in the SYSTEM browser for
+ * both platforms, so pick the scheme from the browser UA:
+ *   - Android Chrome → com.orca.music://oauth-callback (registered intent
+ *     filter), legacy orca://auth as fallback;
+ *   - desktop (exe)  → orca://oauth-callback directly — only the "orca"
+ *     protocol is registered by desktop/main.js, so firing the app-id scheme
+ *     there popped a "You'll need a new app to open this link" dialog and
+ *     delayed the return by the fallback timer. */
 function handBackToApp(token: string): void {
   const enc = encodeURIComponent(token);
+  const isAndroid =
+    typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+  if (!isAndroid) {
+    window.location.href = `orca://oauth-callback?token=${enc}`;
+    return;
+  }
   window.location.href = `com.orca.music://oauth-callback?token=${enc}`;
   window.setTimeout(() => {
     /* If the canonical scheme was swallowed, try the legacy shape. */
@@ -207,7 +220,8 @@ export default function AuthBridgePage() {
         {phase === "signing" && <p className="authbridge__note">Đang xác thực…</p>}
         {phase === "done" && (
           <>
-            <p className="authbridge__ok">Đã đăng nhập! Đang quay lại ứng dụng Orca…</p>
+            <p className="authbridge__ok">Login succeed, you can close this tab.</p>
+            <p className="authbridge__note">Đã đăng nhập! Đang quay lại ứng dụng Orca…</p>
             {!isNativeApp() && (
               <button className="authbridge__link" onClick={handBack}>
                 Mở lại ứng dụng Orca
